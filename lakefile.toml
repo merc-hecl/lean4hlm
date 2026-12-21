@@ -1,0 +1,21 @@
+name = "lean4hlm"
+version = "0.1.0"
+defaultTargets = ["Hlm", "hlm"]
+testDriver = "checks"
+
+[leanOptions]
+warningAsError = true
+
+[[lean_lib]]
+name = "Hlm"
+
+[[lean_exe]]
+name = "checks"
+root = "Checks"
+
+[[lean_exe]]
+name = "hlm"
+root = "Main"
+
+[[lean_lib]]
+name = "experienment"

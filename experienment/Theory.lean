@@ -1,0 +1,189 @@
+import Hlm.Life
+import Hlm.Terminal
+import experienment.Daiyu
+
+namespace Experienment
+
+open Hlm.Text
+
+set_option maxRecDepth 16384
+set_option maxHeartbeats 4000000
+
+def lastRecord (n line : Nat) (k : Aspect) :=
+  lookup (profile ⟨n,some line⟩ entries) k
+
+theorem itineraries :
+    lastRecord 3 748 .«行居» = some .«寄居» ∧
+    lastRecord 12 2604 .«行居» = some .«赴扬州» ∧
+    lastRecord 16 3175 .«行居» = some .«返府» ∧
+    lastRecord 23 5123 .«行居» = some .«入住» ∧
+    lastRecord 57 14192 .«行居» = some .«入住» ∧
+    lastRecord 57 14297 .«归乡说法» = some .«说明试探» := by decide +kernel
+
+theorem refusal_and_attribution :
+    Fact.mk .«拒门» .«晴雯» .«黛玉» ∈ atLine 26 6165 ∧
+    Fact.mk .«误解» .«黛玉» .«宝玉» ∉ atLine 26 6165 ∧
+    lastRecord 28 6444 .«宝黛交往» = some .«误解» ∧
+    lastRecord 28 6499 .«宝黛交往» = some .«释疑» := by decide +kernel
+
+def clarification : List Action :=
+  [⟨.askWhy,.«黛玉»,.«宝玉»⟩,⟨.answer,.«宝玉»,.«黛玉»⟩,⟨.reconsider,.«黛玉»,.«宝玉»⟩]
+
+theorem exchange_before_resolution :
+    ((project (world ⟨28,some 6487⟩ entries) clarification).bind
+      fun w => lookup w.history .«宝黛交往») = some .«释疑» ∧
+    (run (atLine 28 6487) clarification.reverse) = none := by decide +kernel
+
+theorem no_double_spend (s : State) (a b : Person) :
+    Fact.mk .«持款» a b ∉ advance s ⟨.remit,a,b⟩ := by
+  simp [advance,Action.outcome,spent,protectedFact]
+
+theorem sickness_is_not_terminal :
+    lastRecord 89 22190 .«进食» = some .«绝粒» ∧
+    lastRecord 90 22237 .«进食» = some .«饮水» ∧
+    lastRecord 90 22252 .«病势» = some .«病缓» ∧
+    lastRecord 97 23677 .«病势» = some .«危急» := by decide +kernel
+
+theorem report_and_flashback :
+    Fact.mk .«报丧» .«宝钗» .«宝玉» ∈ atLine 98 23894 ∧
+    Fact.mk .«已故» .«黛玉» .«黛玉» ∉ atLine 98 23894 ∧
+    enabled (atLine 98 23934) ⟨.serve,.«紫鹃»,.«黛玉»⟩ = false ∧
+    enabled (atLine 98 23934) ⟨.assist,.«紫鹃»,.«黛玉»⟩ = true ∧
+    lastRecord 98 23950 .«病势» = some .«已故» ∧
+    lastRecord 120 28230 .«身后» = some .«送葬» := by decide +kernel
+
+theorem death_requires_narration {c : Cut} {es : List Entry} {t : State}
+    {as : List Action} (ok : run (known c es) as = some t) (p : Person)
+    (h : Fact.mk .«已故» p p ∈ t) :
+    ∃ e ∈ es, visible c e = true ∧ e.voice = .«叙述» ∧ Fact.mk .«已故» p p ∈ e.facts :=
+  protected_origin ok _ rfl h
+
+theorem world_at_cut (c : Cut) (past later : List Entry)
+    (future : ∀ e ∈ later, visible c e = false) :
+    world c (past ++ later) = world c past := by
+  rw [world,world,future_irrelevant c past later future,profile_future_irrelevant c past later future]
+
+inductive Level where
+  | «公理» | «引理» | «定理» | «猜想»
+  deriving Repr, DecidableEq
+
+inductive Judgement where
+  | premise (e : Entry) (f : Fact) (source : e ∈ entries)
+      (member : f ∈ e.facts) (allowed : admissible e.voice f.rel = true)
+  | auxiliary (claim : Prop) (proof : claim)
+  | result (claim : Prop) (proof : claim)
+  | conjecture (claim : Prop)
+
+def Judgement.level : Judgement → Level
+  | .premise .. => .«公理»
+  | .auxiliary .. => .«引理»
+  | .result .. => .«定理»
+  | .conjecture .. => .«猜想»
+
+def premises : List Judgement :=
+  entries.attach.flatMap fun ⟨e,h⟩ =>
+    e.facts.attach.filterMap fun ⟨f,m⟩ =>
+      if ok : admissible e.voice f.rel = true then some (.premise e f h m ok) else none
+
+def sameTerminalFacts : Prop :=
+  ∀ c : Cut, ∀ xs ys : List Action, ∀ u v : State,
+    run (known c entries) xs = some u → run (known c entries) ys = some v →
+    available u = [] → available v = [] → ∀ f, f ∈ u ↔ f ∈ v
+
+def jointCare : Prop :=
+  ∀ c : Cut, ∀ a b : Person, let s := known c entries
+    enabled s ⟨.nurse,a,b⟩ = true → enabled s ⟨.summon,a,b⟩ = true →
+    ∃ t, run s [⟨.summon,a,b⟩,⟨.nurse,a,b⟩] = some t ∧
+      ∀ f, f ∈ t → f ∈ s ∨ f = ⟨.«求援»,a,b⟩ ∨ f = ⟨.«守候»,a,b⟩
+
+theorem policy_and_disclosure :
+    enabled (atLine 90 22276) ⟨.restrict,.«凤姐»,.«黛玉»⟩ = true ∧
+    Fact.mk .«禁传» .«凤姐» .«黛玉» ∈ atLine 96 23515 ∧
+    Fact.mk .«听闻» .«黛玉» .«傻大姐» ∉ atLine 96 23515 ∧
+    (run (atLine 96 23515) [⟨.hear,.«黛玉»,.«傻大姐»⟩,⟨.clarify,.«黛玉»,.«傻大姐»⟩]).isSome = true ∧
+    Fact.mk .«听闻» .«黛玉» .«傻大姐» ∈ atLine 96 23516 := by decide +kernel
+
+theorem club_and_lessons :
+    enabled (atLine 70 17524) ⟨.pauseClub,.«黛玉»,.«宝玉»⟩ = false ∧
+    enabled (atLine 70 17553) ⟨.pauseClub,.«黛玉»,.«宝玉»⟩ = true ∧
+    lastRecord 70 17554 .«诗社» = some .«缓社» := by decide +kernel
+
+theorem independent_care : jointCare := by
+  intro c a b s hn hs
+  have keep : enabled (advance s ⟨.summon,a,b⟩) ⟨.nurse,a,b⟩ = true := by
+    simpa [enabled,compatible,advance,spent,Action.trigger,Action.conditions,Action.outcome] using hn
+  refine ⟨advance (advance s ⟨.summon,a,b⟩) ⟨.nurse,a,b⟩,by simp only [run,hs,keep,ite_true],?_⟩
+  intro f mem
+  simp [advance,spent,Action.outcome] at mem
+  rcases mem with h|h|h
+  · exact Or.inr (Or.inr h)
+  · exact Or.inr (Or.inl h)
+  · exact Or.inl h
+
+def acceptGift : Action := ⟨.receive,.«黛玉»,.«宝玉»⟩
+def deferGift : Action := ⟨.deferGift,.«黛玉»,.«宝玉»⟩
+def thankDonor : Action := ⟨.thank,.«黛玉»,.«宝玉»⟩
+
+theorem change_of_mind :
+    enabled (atLine 34 8279) deferGift = true ∧
+    enabled (atLine 34 8279) acceptGift = true ∧
+    enabled (atLine 34 8280) acceptGift = false ∧
+    enabled (atLine 34 8281) acceptGift = false ∧
+    enabled (atLine 34 8282) acceptGift = true ∧
+    lastRecord 34 8283 .«受赠» = some .«收讫» := by decide +kernel
+
+set_option maxHeartbeats 16000000 in
+theorem distinct_endings : ¬sameTerminalFacts := by
+  intro all
+  let c : Cut := ⟨34,some 8279⟩
+  let s := known c entries
+  let u := advance (advance s acceptGift) thankDonor
+  let v := advance (advance s deferGift) thankDonor
+  have yes : run s [acceptGift,thankDonor] = some u := by decide +kernel
+  have no : run s [deferGift,thankDonor] = some v := by decide +kernel
+  have endU : available u = [] := by decide +kernel
+  have endV : available v = [] := by decide +kernel
+  have same := all c _ _ u v yes no endU endV ⟨.«收讫»,.«黛玉»,.«宝玉»⟩
+  exact (by decide +kernel : Fact.mk .«收讫» .«黛玉» .«宝玉» ∉ v)
+    (same.mp (by decide +kernel))
+
+def uniqueOutsideGift : Prop :=
+  ∀ c : Cut, let s := known c entries
+    (∀ a b, Fact.mk .«来历存疑» a b ∉ s) →
+    ∀ xs ys : List Action, ∀ u v : State,
+    run s xs = some u → run s ys = some v →
+    available u = [] → available v = [] → ∀ f, f ∈ u ↔ f ∈ v
+
+def catalogue : List (String × Judgement) := [
+  ("origin 每个有效前提均能回溯到截点前的记录",.auxiliary _ @origin),
+  ("mem_available 枚举恰好包含所有满足条件的行动",.auxiliary _ @mem_available),
+  ("mem_paths 给定步数的路径与逐步执行一致",.auxiliary _ @mem_paths),
+  ("project_run 人物状态推演与行动执行一致",.auxiliary _ @project_run),
+  ("path_bound 任何可执行路径的长度有由初态计算的上界",.result _ @path_bound),
+  ("mem_terminal 枚举恰好覆盖所有可执行且无法继续的路径",.result _ @mem_terminal),
+  ("world_at_cut 后文不改变此前的状态和履历",.result _ @world_at_cut),
+  ("itineraries 寄居、赴扬州、返府、入住与试探的区别",.result _ itineraries),
+  ("two_journeys 两次启程与试探回乡的条件不同",.result _ two_journeys),
+  ("refusal_and_attribution 拒门与归责出现于不同截点",.result _ refusal_and_attribution),
+  ("exchange_before_resolution 第二十八回可以依次追问、解释、释疑",.result _ exchange_before_resolution),
+  ("request_and_consent 求教、应允、呈稿依次改变选项",.result _ request_and_consent),
+  ("no_wage_from_instruction 第四十八回讲诗的任意后续推演均无香菱付薪",.result _ @no_wage_from_instruction),
+  ("private_aid 受托与持款共同支持转交",.result _ private_aid),
+  ("no_double_spend 转交后该笔持款退出可用状态",.result _ @no_double_spend),
+  ("separate_accounts 私助推演保留公中预支状态",.result _ @separate_accounts),
+  ("drink_preconditions 第八十三、九十回的饮用条件",.result _ drink_preconditions),
+  ("sickness_is_not_terminal 绝粒后有饮水、病缓和再次危急记录",.result _ sickness_is_not_terminal),
+  ("disclosures 第九十六回婚讯与第九十七回婚礼分列",.result _ disclosures),
+  ("response_to_crisis 第九十七回守候和求援均有依据",.result _ response_to_crisis),
+  ("timing_of_evidence 婚礼与死亡证据位置不同",.result _ timing_of_evidence),
+  ("report_and_flashback 报丧、倒叙、饮用、死亡与送葬可区分",.result _ report_and_flashback),
+  ("death_requires_narration 推演中的死亡均有叙述前提",.result _ @death_requires_narration),
+  ("no_posthumous_move 已故人物退出双人行动",.result _ @no_posthumous_move),
+  ("policy_and_disclosure 第九十回禁传与第九十六回泄露婚讯并存",.result _ policy_and_disclosure),
+  ("club_and_lessons 第七十回忧及宝玉功课后出现暂缓起社的选择",.result _ club_and_lessons),
+  ("change_of_mind 推辞、说明旧物、改口和收讫分属不同截点",.result _ change_of_mind),
+  ("distinct_endings 第三十四回受赠与暂辞可达不同的终止事实集合",.result _ distinct_endings),
+  ("uniqueOutsideGift 缺少赠物来历疑问的截点是否具有唯一终止事实集合",.conjecture uniqueOutsideGift),
+  ("independent_care 同时可守候与求援时总能先求援再守候且只新增两项事实",.result _ independent_care)]
+
+end Experienment

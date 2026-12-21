@@ -1,0 +1,329 @@
+import Hlm
+import Hlm.Simulation
+
+open Hlm.Economy Hlm.Economy.Action Hlm.Daiyu
+
+def verifyScenario (sc : Scenario) (n count gap : Nat) (self : Bool)
+    (expected : Option (List Action)) : IO Unit := do
+  let s := sc.initial experiment
+  let r := sc.rules experiment
+  let paths := (economy r).paths s n
+  unless paths.length == count &&
+      (paths.map fun p => p.2.gap).min? == some gap &&
+      selfFunded r s n == self &&
+      (witness paths).map Prod.fst == expected do
+    throw <| IO.userError s!"情境不符 {repr sc}，期限 {n}，结果 {repr paths}"
+
+def verifyBoundaries : IO Unit := do
+  let r := chapter45.rules experiment
+  let s := chapter45.initial experiment
+  let m := economy r
+  unless m.paths s 0 == [([], s)] && m.run s [gift, gift] == none &&
+      m.run s [provision] == none && m.run s [pay, pay] == some ⟨0, 1, 0⟩ &&
+      m.run s [pay, pay, pay, gift] == some ⟨1, 0, 1⟩ &&
+      m.run s [gift, pay, pay, pay] == some ⟨0, 0, 0⟩ &&
+      m.run (authorized.initial experiment) (List.replicate 6 pay) == some ⟨0, 0, 1⟩ do
+    throw <| IO.userError "结算边界或行动权限错误"
+
+def verifyGrid : IO Unit := do
+  let mut states := 0
+  let mut traces := 0
+  for cash in [:4] do
+    for income in [:4] do
+      for cost in [:4] do
+        for gifts in [:3] do
+          for supply in [false, true] do
+            for gap in [:2] do
+              let r : Rules := ⟨income, cost, supply⟩
+              let s : Account := ⟨cash, gifts, gap⟩
+              let m := economy r
+              for n in [:6] do
+                let paths := m.paths s n
+                let feasible := gap == 0 && (supply || n * cost ≤ cash + n * income + gifts * cost)
+                let independent := gap == 0 && n * cost ≤ cash + n * income
+                unless (witness paths).isSome == feasible && selfFunded r s n == independent do
+                  throw <| IO.userError s!"算术与搜索不一致 {repr r} {repr s}，期限 {n}"
+                let actions := paths.map Prod.fst
+                unless !paths.isEmpty && actions.eraseDups.length == paths.length do
+                  throw <| IO.userError "路径为空或重复"
+                for (as, t) in paths do
+                  unless as.length == n && m.run s as == some t && t.gap ≥ gap do
+                    throw <| IO.userError s!"重放失败 {repr as}"
+                  traces := traces + 1
+                states := states + 1
+  IO.println s!"已核对 {states} 组参数与期限，重放 {traces} 条路径"
+
+namespace StoryChecks
+
+open Hlm.Story
+
+def check (ok : Bool) (msg : String) : IO Unit := do
+  unless ok do throw (IO.userError msg)
+
+def unwrap {α : Type} (x : Except String α) : IO α :=
+  match x with
+  | .error msg => throw (IO.userError msg)
+  | .ok v => pure v
+
+def same (a b : World) : Bool :=
+  a.period == b.period && a.family == b.family && a.matchPlan == b.matchPlan &&
+  a.estate == b.estate && a.released == b.released && a.promise == b.promise &&
+  a.donated == b.donated && a.sourceKnown == b.sourceKnown && a.hasJade == b.hasJade &&
+  a.vow == b.vow && a.society == b.society && a.manager == b.manager &&
+  Hlm.Story.cast.all (fun p => a.person p == b.person p && Hlm.Story.cast.all fun q => a.trust p q == b.trust p q)
+
+def chapterChecks : IO Unit := do
+  let r := standard.rules
+  let mut w := initial standard
+  check (book.length == 141 && (book.map Scene.chapter).eraseDups == (List.range 120).map (· + 1)) "回目顺序"
+  check (Hlm.Story.cast.eraseDups == Hlm.Story.cast && (Hlm.Story.cast.map Person.name).eraseDups.length == Hlm.Story.cast.length) "人物表"
+  for n in [1:121] do
+    w ← unwrap (original r w (between (n - 1) n))
+    let t ← unwrap (snapshot standard n)
+    check (same w t) s!"第{n}回快照"
+    check (w.alive .daiyu == decide (n < 98)) s!"第{n}回病程"
+  let w45 ← unwrap (snapshot standard 45)
+  let w57 ← unwrap (snapshot standard 57)
+  let w89 ← unwrap (snapshot standard 89)
+  let w90 ← unwrap (snapshot standard 90)
+  let w96 ← unwrap (snapshot standard 96)
+  check (w45.donated && !w45.promise && !w45.sourceKnown && (w45.person .baochai).account.gifts == 0 &&
+    w57.sourceKnown && w57.family.supply) "赠物与报告"
+  check (w89.matchPlan.decision == .open && (w89.person .daiyu).mind.belief == .elsewhere &&
+    !(w89.person .daiyu).mind.appetite && (w90.person .daiyu).mind.appetite &&
+    (w90.person .daiyu).vitality > (w89.person .daiyu).vitality) "误传与恢复进食"
+  check (w96.matchPlan.decision == .xue && (w96.person .baoyu).mind.belief == .lin &&
+    (w96.person .daiyu).mind.belief == .xue && !w96.matchPlan.married) "隐瞒与泄露"
+  check (w.authority == .ladyWang && w.manager == .liwan && w.hasJade && w.family.seized) "结局"
+  for (id, n) in [("45.2",57), ("55.1",56), ("94.1",116)] do
+    let .error msg := omitScene standard id | throw (IO.userError id)
+    check (msg.startsWith s!"第{n}回") msg
+  IO.println s!"逐回快照 120 回，{book.length} 场，{Hlm.Story.cast.length} 人"
+
+def searchChecks : IO Unit := do
+  let r := standard.rules
+  let w := initial standard
+  let paths := enumerate r w book
+  check (paths.length == 192 && (paths.map Prod.fst).eraseDups.length == 192) "路径数量"
+  check ((paths.map fun p => p.2.person .daiyu).eraseDups.length == 36 &&
+    paths.countP (fun p => p.2.alive .daiyu) == 116) "人物终态"
+  for (is, t) in paths do
+    let u ← unwrap (replay r w book is)
+    check (same t u && t.period == 13) "搜索与重放"
+  let w56 ← unwrap (snapshot standard 56)
+  let ss := between 56 98
+  let ps := enumerate r w56 ss
+  for (g, n, k, solo) in [(Goal.alive,172,1,true), (.dead,20,0,false), (.independent,12,3,false),
+      (.lin,8,2,false), (.xue,144,0,false), (.healthy,96,1,true)] do
+    let goal := g.test r
+    let some p := closest ps goal | throw (IO.userError g.name)
+    check (ps.countP (fun q => goal q.2) == n && edits p == k &&
+      forcedBy r w56 ss goal == solo && remainsPossible r goal w56 ss) g.name
+    check (ps.all fun q => !goal q.2 || edits q ≥ k) "最小代价"
+  let t ← unwrap (revised standard 120 ["57.7=1","80.2=1","80.3=1"])
+  check (independent r t .daiyu && (t.person .daiyu).account.gap == 0) "独立结局"
+  check (same (continueFast r t 15) (continuePeriods r t (List.replicate 15 false))) "连续结算"
+  check (independent r (continueFast r t 10000) .daiyu) "长期独立"
+  let v ← unwrap (revised standard 98 ["97.3=1"])
+  let later ← unwrap (revised standard 105 ["97.3=1"])
+  check (v.alive .daiyu && !later.alive .daiyu) "短期照料"
+  check (!unavoidable [] (fun _ => true) && !guarantees r (fun _ => true) [] ss) "空路径集"
+  IO.println s!"章回对照路径 {paths.length} 条，最小改动与长期结算通过"
+
+def informationChecks : IO Unit := do
+  let base ← unwrap (snapshot standard 56)
+  let r := standard.rules
+  let other := {base with matchPlan := {base.matchPlan with decision := .xue}}
+  let decision := branch 0 .daiyu "维持原状" [] [⟨"再习诗文", [.learn .daiyu]⟩]
+  let test := fun (w : World) => (w.matchPlan.decision == .xue) ==
+    decide ((w.person .daiyu).skill > (base.person .daiyu).skill)
+  check (observe base == observe other && forcedBy r base [decision] test &&
+    forcedBy r other [decision] test && !guarantees r test [base,other] [decision]) "策略使用了未公开的婚事"
+  let reveal := scene 0 "长辈告知" [.confirm .grandmother .daiyu]
+  check (guarantees r test [base,other] [reveal, decision]) "核实后的策略"
+  let t ← unwrap (spendEstate base .grandmother)
+  check ((spendEstate base .ladyWang).toOption.isNone && (spendEstate t .grandmother).toOption.isNone) "越权或重复发放"
+  let a := {base with family := ⟨1,0,0,0,true,false⟩}
+  let f := advance r a true
+  let b := advance r a false
+  check (f.family.cash == 0 && b.family.cash == 0 &&
+    (f.person .daiyu).account.cash > (b.person .daiyu).account.cash) "多人供养优先级"
+  IO.println "信息约束、决策权限与资源分配通过"
+
+def modelChecks : IO Unit := do
+  let r := standard.rules
+  let chapters ← Corpus.read
+  check (chapters.size == 120 && observations.length == 136 &&
+    observations.all (fun s => s.alternatives.isEmpty)) "全本材料与人工选项未分离"
+  let mut total := 0
+  for i in [:120] do
+    let some ch := chapters[i]? | throw (IO.userError "缺回")
+    check (ch.lines.size > 50 && ch.lines[0]!.startsWith (Corpus.header (i+1)) &&
+      !(history i (i+1)).isEmpty) s!"底本或事件缺失 {i+1}"
+    let w ← unwrap (snapshot standard (i+1))
+    let edges := Agency.successors r w
+    let labels := edges.map (fun e => e.1.label)
+    check (labels.eraseDups.length == labels.length && labels.contains "等待") "行动重复或缺失"
+    for (a,t) in edges do
+      let some u := Agency.execute r w a | throw (IO.userError a.label)
+      check (u.period == w.period + 1 && t.family == u.family &&
+        t.matchPlan == u.matchPlan && Agency.residents.all (fun p =>
+          t.person p == u.person p && (w.alive p || !u.alive p))) a.label
+    total := total + edges.length
+  for (n,word) in [(45,"燕窩"),(57,"紫鵑"),(76,"湘云"),(89,"絕粒"),(97,"焚稿"),(98,"回光"),(120,"雨村")] do
+    let text ← unwrap (Corpus.locate chapters n word)
+    check (!(text.contains "匹配 0 行")) text
+  let w ← unwrap (snapshot standard 58)
+  let some ps := Agency.search r w 4096 3 | throw (IO.userError "搜索未完成")
+  check ((ps.map Prod.fst).eraseDups.length == ps.length) "行动路径重复"
+  for (as,t) in ps do
+    let some u := Agency.play r w as | throw (IO.userError "动态路径非法")
+    check (as.length == 3 && t.family == u.family && t.matchPlan == u.matchPlan &&
+      t.person .daiyu == u.person .daiyu) "搜索与执行不一致"
+  let some released := Agency.execute r w (.transfer .grandmother) | throw (IO.userError "移交失败")
+  check ((Agency.execute r w .rent).isNone &&
+    (Agency.execute r released .rent).isSome &&
+    (Agency.execute r released (.transfer .grandmother)).isNone &&
+    (Agency.execute r w (.transfer .ladyWang)).isNone) "移交未改变权限"
+  let crisis ← unwrap (snapshot standard 97)
+  let pairs := Agency.paired r crisis
+  check (pairs.all (fun p => p.1.1.actor != p.1.2.actor) &&
+    pairs.any (fun e => e.1 == (.eat,.tend .zijuan .daiyu) && e.2.alive .daiyu)) "同一期行动"
+  let some endState := Agency.play r crisis Simulation.recovery | throw (IO.userError "恢复路径非法")
+  check (independent r (continueFast r endState 10000) .daiyu) "持续独立"
+  IO.println s!"全本 120 回，逐回核对 {total} 个后继，第58回后三期重放 {ps.length} 条路径"
+
+def commandChecks : IO Unit := do
+  for (args, token) in [
+      (["state","96","贾宝玉"],"认知 黛玉"),
+      (["find","97","98","存活"],"不可达"),
+      (["boundary","98","存活"],"第96回末"),
+      (["boundary","120","独立生活"],"第56回末"),
+      (["find","56","120","独立生活","--wage=2"],"不可达"),
+      (["find","56","120","独立生活","--estate=0"],"不可达"),
+      (["future","56","3","独立生活"],"贾母移交林家财产 → 黛玉迁居 → 黛玉授课"),
+      (["future","97","1","存活"],"存活  1 条"),
+      (["future","97","0","存活"],"初态"),
+      (["actions","58","贾母移交林家财产"],"黛玉迁居"),
+      (["walk","97","林黛玉休养","林黛玉休养","贾母移交林家财产","黛玉迁居","黛玉授课"],"独立生活 是"),
+      (["pair","97","存活"],"存活  72 条"),
+      (["future","56","3","独立生活","--estate=0"],"独立生活  0 条"),
+      (["myth","7","76"],"已故"),
+      (["state","98","--shock=3"],"体力 1/8"),
+      (["trace","96","98","97.3=1"],"共同照料"),
+      (["outcomes","96","98","林黛玉"],"人物状态 4 种"),
+      (["routes","56","98","存活"],"并列方案 5"),
+      (["routes","56","120","存活"],"并列方案 2"),
+      (["routes","56","120","独立生活"],"并列方案 1"),
+      (["strategy","96","98","存活"],"97.2=1 维持进食"),
+      (["strategy","56","120","独立生活"],"需其他人配合"),
+      (["scenes","56","57"],"57.7"),
+      (["continue","120","100","57.7=1","80.2=1","80.3=1"],"独立生活 是")] do
+    let msg ← unwrap (query standard args)
+    check (msg.contains token) msg
+  for args in [["actions","121"],["future","56","3","--budget=1"],["walk","56","黛玉迁居"],
+      ["walk","97","999"],["state","121"],["find","80","50"],["play","98","57.6=1"],
+      ["play","98","57.5=1","57.5=1"],["play","97","98.1=1"],["omit","94.1"],
+      ["find","20","89","不存在"],["state","1","--cash=-1"],["state","0","--xyz=1"]] do
+    check ((query standard args).toOption.isNone) s!"异常输入被接受 {args}"
+  IO.println "命令行查询与无效输入通过"
+
+open Hlm.Text in
+def evidenceChecks : IO Unit := do
+  let chapters ← Corpus.read
+  let _ ← unwrap (verify chapters entries)
+  let rows := coverage chapters
+  check (rows.length == 120 && rows.countP (fun r => r.2.1 > 0) == 99) "底本索引漂移"
+  check (rows.all fun r => r.2.2.1 > 0) "逐回生活史存在空回"
+  check ((known ⟨1,none⟩ entries).isEmpty) "神话混入人物事实"
+  check (entries.all fun e => entries.any fun start => start.line == e.scene && start.scene == start.line)
+    "场景缺少起始记录"
+  check (Experienment.premises.length == (entries.flatMap Entry.facts).length) "公理索引与证据不符"
+  let supported := (matchesBefore entries).map Prod.fst
+  check ((laws.filter fun l => !supported.contains l) == [.remit]) "逐条回测结果变动"
+  for (args,expected) in [
+      (["life","89","90"],"逐渐减少进食"),
+      (["state","70@17554"],"缓社"),
+      (["person","120","藕官"],"离府"),
+      (["why","48@12054","黛玉向香菱讲诗"],"应允"),
+      (["why","48@12055","黛玉向香菱讲诗"],"可选"),
+      (["future","28@6487","3"],"宝玉向黛玉解释"),
+      (["walk","96@23515","黛玉听到傻大姐透露的婚讯","黛玉向傻大姐追问"],"推演所得"),
+      (["axioms","98@23894"],"报丧"),
+      (["terminal","34@8279"],"暂辞宝玉的赠物"),
+      (["why","34@8280","黛玉一方收下宝玉赠物"],"须看后续表态"),
+      (["why","34@8282","黛玉一方收下宝玉赠物"],"可选"),
+      (["theory"],"independent_care")] do
+    let msg ← unwrap (inquiry chapters args)
+    check (msg.contains expected) s!"查询结果异常 {args}"
+  let refs ← unwrap (inquiry chapters ["refs","120"])
+  check ((refs.splitOn "\n").length == 1496) "称谓行索引漂移"
+  let mut transitions := 0
+  let mut longest := 0
+  let mut different := 0
+  let mut runs := 0
+  for e in entries do
+    let c : Cut := ⟨e.chapter,some e.line⟩
+    let s := known c entries
+    check (s == known c (entries.filter (·.line ≤ e.line))) "后文泄漏"
+    let w := world c entries
+    check (w.history == profile c (entries.filter (·.line ≤ e.line))) "履历提前使用后文"
+    let acts := available s
+    check (acts.eraseDups == acts) "行动重复"
+    for a in acts do
+      check ((a.trigger :: a.conditions).all fun f =>
+        entries.any fun source => visible c source && source.facts.contains f) "前提缺少可见证据"
+      check (!protectedFact a.outcome.rel && !s.contains a.outcome) "推演覆盖了原文事实"
+    for n in [:4] do
+      for (as,t) in paths s n do
+        check (as.length == n && run s as == some t) "规则路径无法重放"
+        check ((project w as).map Hlm.Text.World.active == some t) "履历推演与规则路径不符"
+    let results := terminal s
+    let some (_,first) := results.head? | throw (IO.userError "缺少终止路径")
+    if results.any (fun (_,u) => !u.all first.contains || !first.all u.contains) then
+      check (s.any (fun f => f.rel == .«来历存疑»)) s!"新发现的终态分歧 L{e.line}"
+      different := different + 1
+    for (as,t) in results do
+      check (run s as == some t && (available t).isEmpty) "终止路径无效"
+      longest := max longest as.length
+      runs := runs + 1
+    transitions := transitions + acts.length
+  for (n,line,word) in [(3,521,"启程"),(12,2602,"启程"),(45,11468,"收下"),
+      (48,12055,"讲诗"),(48,12114,"评稿"),(76,19066,"联诗"),(82,20644,"守候"),
+      (83,20738,"协助"),(83,20834,"转交"),(90,22232,"协助"),(96,23516,"追问"),(97,23677,"求援")] do
+    let msg ← unwrap (inquiry chapters ["actions",s!"{n}@{line}"])
+    check (msg.contains word && msg.contains "依据") msg
+  for args in [["walk","58","贾母移交林家财产"],["walk","97","黛玉授课"],
+      ["walk","48@12054","黛玉向香菱讲诗"],["actions","97@23952"],["state","0"],
+      ["actions","58","--estate=6"],["future","48","-1"],["life","90","89"],["life","0"],
+      ["walk","83","周瑞家的向紫鹃转交银两","周瑞家的向紫鹃转交银两"]] do
+    check ((inquiry chapters args).toOption.isNone) s!"越界或缺少依据的行动 {args}"
+  let early ← unwrap (inquiry chapters ["ask","57@14192","居所"])
+  let late ← unwrap (inquiry chapters ["ask","57","居所"])
+  check (!early.contains "试探" && late.contains "试探") "试探消息提前泄漏"
+  check (different > 0) "已知的受赠分歧消失"
+  IO.println s!"终止路径 {runs} 条，最长 {longest} 步，终态事实集合有分歧的截点 {different} 个"
+  IO.println s!"核验 {entries.length} 条原文材料，检查 {transitions} 个候选行动和全部三步内路径"
+
+end StoryChecks
+
+def main : IO Unit := do
+  StoryChecks.evidenceChecks
+  StoryChecks.chapterChecks
+  StoryChecks.searchChecks
+  StoryChecks.informationChecks
+  StoryChecks.modelChecks
+  StoryChecks.commandChecks
+  verifyScenario baseline 3 1 1 false none
+  verifyScenario baseline 5 1 3 false none
+  verifyScenario chapter45 3 4 0 false (some [pay, pay, gift])
+  verifyScenario chapter45 5 6 1 false none
+  verifyScenario chapter57 3 8 0 false (some [pay, pay, provision])
+  verifyScenario chapter57 5 32 0 false (some [pay, pay, provision, pay, provision])
+  verifyScenario interrupted 3 1 1 false none
+  verifyScenario interrupted 5 1 3 false none
+  verifyScenario authorized 3 1 0 true (some (List.replicate 3 pay))
+  verifyScenario authorized 5 1 0 true (some (List.replicate 5 pay))
+  verifyBoundaries
+  verifyGrid
+  IO.println "五组情境与边界检查通过"
