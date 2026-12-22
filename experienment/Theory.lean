@@ -1,4 +1,5 @@
 import experienment.Intervention
+import experienment.Independence
 import Hlm.Life
 import experienment.Longitudinal
 import Hlm.Terminal
@@ -157,6 +158,14 @@ def uniqueOutsideGift : Prop :=
     available u = [] → available v = [] → ∀ f, f ∈ u ↔ f ∈ v
 
 def catalogue : List (String × Judgement) := [
+  ("run_eq_project 一般转移系统的执行与病程决策推演一致",.auxiliary _ @Independence.run_eq_project),
+  ("policy_evolution 固定策略下连续推演与分段推演一致",.result _ @Independence.policy_evolution),
+  ("reachable_iff_frontier 目标可达当且仅当存在满足目标的期末状态",.result _ @Independence.reachable_iff_frontier),
+  ("no_record 材料表中未标注黛玉正式离府、聘任、受薪、自有住所或取得遗产",.auxiliary _ Independence.no_record),
+  ("no_marker 局部行动保持上述五类关系的缺失",.auxiliary _ @Independence.no_marker),
+  ("can_depart 第十二回登舟前已有赴扬州启程的依据",.result _ Independence.can_depart),
+  ("no_wage_or_estate 任意截点后的局部行动都未推出黛玉受薪、继承、受聘、自有住所或正式离府",.result _ @Independence.no_wage_or_estate),
+  ("no_household_fixed_point 清空第五十八回的家庭资源后，示例病程在无新事件时保持原状",.result _ @Independence.no_household_fixed_point),
   ("future_blind 补入截点以后任意观测不影响病程输入",.result _ @Causal.future_blind),
   ("stopped 体力耗尽后观测和行动都无法恢复生命或动用资源",.result _ @Causal.stopped),
   ("exhausted 正容量下耗尽的必要充分条件",.auxiliary _ @Causal.exhausted),
