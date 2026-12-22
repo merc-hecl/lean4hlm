@@ -179,6 +179,53 @@ def references (chs : Array Story.Corpus.Chapter) (c : Cut) : String := Id.run d
         rows := rows.push s!"第{n+1}回 L{pos}  {line.trimAscii}"
   return String.intercalate "\n" rows.toList
 
+open Continuity in
+def traceRow (es : List Entry) (r : Continuity.Record) : String :=
+  let refs := String.intercalate "、" (r.source.map fun n => s!"L{n}")
+  let check := match laterWitness es r with
+    | some n => s!"  同场后文 L{n}"
+    | none => ""
+  s!"L{r.line}  {factText r.fact}  {r.via.getD "观察"}  依据 {refs}{check}"
+
+def effectText (xs : List Continuity.Record) : String :=
+  if xs.isEmpty then "无" else String.intercalate "、" (xs.map fun r => s!"L{r.line} {factText r.fact}")
+
+open Continuity in
+def longitudinal (es : List Entry) (cmd : String) (args : List String) : Except String String := do
+  let baseline := replay full empty es
+  let events := deductions baseline
+  match cmd,args with
+  | "evolve",filters =>
+    let rows := events.filter fun r => filters.isEmpty || filters.contains (label r.fact.rel)
+    let matched := rows.countP fun r => (laterWitness es r).isSome
+    let summary := s!"跨场景推演 {rows.length} 项，同场后文出现相同事实 {matched} 项"
+    return String.intercalate "\n" (summary :: rows.map (traceRow es))
+  | "ledger",[] =>
+    return String.intercalate "\n" (baseline.live.reverse.map (traceRow es))
+  | "contrast",_::_ =>
+    let lines ← args.mapM fun token => do
+      let some n := token.toNat? | throw "请输入底本行号"
+      unless es.any (·.line == n) do throw s!"L{n} 不属于截点前已标注材料"
+      return n
+    let alt := replay ⟨lines,[]⟩ empty es
+    return s!"撤去输入 {lines}\n减去  {effectText (differs baseline alt)}\n新增  {effectText (differs alt baseline)}"
+  | "vary",_::_ =>
+    let keys ← args.eraseDups.mapM fun name => do
+      let some key := choices.find? (fun r => label r == name) |
+        throw s!"可选行动 {String.intercalate "、" (choices.map label)}"
+      return key
+    let name := String.intercalate "、" (keys.map label)
+    let paths := variants keys es
+    let rows := paths.zipIdx.map fun (p,i) =>
+      let skipped := String.intercalate "、" <| p.skipped.reverse.map fun (line,f) => s!"L{line} {factText f}"
+      let used := (deductions p.state).filter (fun r => keys.contains r.fact.rel)
+      let lost := (differs baseline p.state).filter (fun r => !keys.contains r.fact.rel)
+      let added := (differs p.state baseline).filter (fun r => !keys.contains r.fact.rel)
+      let ignored := if skipped.isEmpty then "无" else skipped
+      s!"路径 {i+1}  采取 {effectText used}  放弃 {ignored}\n  后续减去 {effectText lost}  新增 {effectText added}"
+    return String.intercalate "\n" (s!"{name}的跨场景路径 {paths.length} 条，其余行动按条件触发" :: rows)
+  | _,_ => throw "用法为 evolve 截点 [关系]、ledger 截点、contrast 截点 行号…、vary 截点 行动…"
+
 def inquiry (chs : Array Story.Corpus.Chapter) (args : List String) : Except String String := do
   verify chs entries
   if args == ["audit"] || args == ["audit","all"] then return audit chs (args.length == 2)
@@ -187,9 +234,10 @@ def inquiry (chs : Array Story.Corpus.Chapter) (args : List String) : Except Str
     let rows := Experienment.catalogue.map fun (title,j) => s!"{label j.level}  {title}"
     return String.intercalate "\n" (s!"公理  {Experienment.premises.length} 条有出处的文本前提" :: rows)
   let command :: pos :: inputs := args |
-    if args.isEmpty then return audit chs false else throw "请输入 audit、life、state、ask、person、axioms、theory、rules、refs、why、actions、walk、terminal 或 future"
+    if args.isEmpty then return audit chs false else throw "请输入 audit、life、state、ask、person、axioms、theory、rules、evolve、ledger、contrast、vary、refs、why、actions、walk、terminal 或 future"
   let c ← parseCut chs pos
   let es := entries.filter (visible c)
+  if ["evolve","ledger","contrast","vary"].contains command then return ← longitudinal es command inputs
   let w := world c entries
   let s := w.active
   match command,inputs with
@@ -254,6 +302,6 @@ def inquiry (chs : Array Story.Corpus.Chapter) (args : List String) : Except Str
     if ps.isEmpty then return "当前规则未推出指定长度的路径，其他可能性待考"
     return String.intercalate "\n" <| ps.map fun (as,_) =>
       if as.isEmpty then "初态" else String.intercalate " → " (as.map Action.name)
-  | _, _ => throw "命令为 audit、life、state、ask、person、axioms、theory、rules、refs、why、actions、walk、terminal、future、source 或 simulate"
+  | _, _ => throw "命令为 audit、life、state、ask、person、axioms、theory、rules、evolve、ledger、contrast、vary、refs、why、actions、walk、terminal、future、source 或 simulate"
 
 end Hlm.Text

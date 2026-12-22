@@ -229,6 +229,46 @@ def commandChecks : IO Unit := do
     check ((query standard args).toOption.isNone) s!"异常输入被接受 {args}"
   IO.println "命令行查询与无效输入通过"
 
+open Hlm.Text Hlm.Text.Continuity in
+def continuityChecks : IO Unit := do
+  let history := replay full empty entries
+  let rows := deductions history
+  let stripped := entries.map mask
+  check (history == replay full empty stripped) "推演使用了待检验的原文结果"
+  for r in rows do
+    check (!r.source.isEmpty && r.source.all (fun n => n ≤ r.line && entries.any (·.line == n)))
+      s!"跨回证据时间越界 L{r.line}"
+    check (!protectedFact r.fact.rel) "跨回推演生成受保护事实"
+  for k in choices do
+    let paths := variants [k] entries
+    check (!paths.isEmpty) "行动路径缺失"
+    for path in paths do
+      let reproduced := replay ⟨[],path.skipped⟩ empty entries
+      check (path.state == reproduced) s!"跨场景分支无法重放 {label k}"
+  let without (line : Nat) := replay ⟨[line],[]⟩ empty entries
+  let changes (line : Nat) := (differs history (without line)).map (·.fact.rel)
+  check ((changes 11468).contains .«另寻供给» && !(changes 11468).contains .«供给有报»)
+    "私人赠予与日常供给报告混同"
+  check ((changes 12055).contains .«评稿») "移除应允后仍使用讲诗经历"
+  check ((changes 22244).contains .«辞访» && (changes 22244).contains .«求证意向»)
+    "原有婚配预期未参与后续判断"
+  check ((changes 22276).contains .«禁传后获知» && !(changes 22276).contains .«听闻»)
+    "泄露与禁令未分离"
+  check ((changes 22205).contains .«另求援助» && !(changes 22205).contains .«拒调»)
+    "拒调依赖既往求援"
+  check ((changes 23564).contains .«吐血再发» && (changes 23564).contains .«拒调»)
+    "复发判断没有使用初次吐血证据"
+  let stop : Cut := ⟨97,some 23770⟩
+  let alternatives := variants [.«求援»] (entries.filter (visible stop))
+  check (alternatives.length == 4) "第九十七回求援机会发生变化"
+  let early := through full ⟨90,some 22252⟩ entries
+  check (!has early ⟨.«危急»,.«黛玉»,.«黛玉»⟩ && has early ⟨.«有求援经历»,.«紫鹃»,.«黛玉»⟩)
+    "病缓后的危急状态或求援记录有误"
+  check (!(rows.any fun r => r.line ≥ 23950 && (r.fact.a == .«黛玉» || r.fact.b == .«黛玉»)))
+    "死亡后出现新的在世活动"
+  let witnessed := rows.filterMap (laterWitness entries)
+  IO.println s!"全本跨场景推演 {rows.length} 项，见于同场后文 {witnessed.length} 项，核验 {choices.length} 类行动路径"
+
 open Hlm.Text in
 def evidenceChecks : IO Unit := do
   let chapters ← Corpus.read
@@ -254,6 +294,11 @@ def evidenceChecks : IO Unit := do
       (["terminal","34@8279"],"暂辞宝玉的赠物"),
       (["why","34@8280","黛玉一方收下宝玉赠物"],"须看后续表态"),
       (["why","34@8282","黛玉一方收下宝玉赠物"],"可选"),
+      (["evolve","97@23770","另求援助"],"L22205"),
+      (["vary","97@23770","求援"],"4 条"),
+      (["vary","97@23770","求援","拒离"],"8 条"),
+      (["ledger","90@22252"],"有求援经历"),
+      (["contrast","97","22244"],"辞访"),
       (["theory"],"independent_care")] do
     let msg ← unwrap (inquiry chapters args)
     check (msg.contains expected) s!"查询结果异常 {args}"
@@ -296,7 +341,7 @@ def evidenceChecks : IO Unit := do
     check (msg.contains word && msg.contains "依据") msg
   for args in [["walk","58","贾母移交林家财产"],["walk","97","黛玉授课"],
       ["walk","48@12054","黛玉向香菱讲诗"],["actions","97@23952"],["state","0"],
-      ["actions","58","--estate=6"],["future","48","-1"],["life","90","89"],["life","0"],
+      ["actions","58","--estate=6"],["future","48","-1"],["life","90","89"],["contrast","90","23515"],["vary","97","已故"],["life","0"],
       ["walk","83","周瑞家的向紫鹃转交银两","周瑞家的向紫鹃转交银两"]] do
     check ((inquiry chapters args).toOption.isNone) s!"越界或缺少依据的行动 {args}"
   let early ← unwrap (inquiry chapters ["ask","57@14192","居所"])
@@ -309,6 +354,7 @@ def evidenceChecks : IO Unit := do
 end StoryChecks
 
 def main : IO Unit := do
+  StoryChecks.continuityChecks
   StoryChecks.evidenceChecks
   StoryChecks.chapterChecks
   StoryChecks.searchChecks

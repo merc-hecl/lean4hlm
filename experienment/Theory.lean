@@ -1,4 +1,5 @@
 import Hlm.Life
+import experienment.Longitudinal
 import Hlm.Terminal
 import experienment.Daiyu
 
@@ -155,6 +156,15 @@ def uniqueOutsideGift : Prop :=
     available u = [] → available v = [] → ∀ f, f ∈ u ↔ f ∈ v
 
 def catalogue : List (String × Judgement) := [
+  ("mask_invariant 移除所有待检验的表中关系不会改变跨回推演",.result _ @Continuity.mask_invariant),
+  ("continuous 分段回放与连续回放一致",.auxiliary _ @Continuity.continuous),
+  ("observation_blind 被检验的关系不会作为观察输入",.auxiliary _ @Continuity.observation_blind),
+  ("independent_suffix 跨回推演独立于截点以后的材料",.result _ @Continuity.independent_suffix),
+  ("no_invented_outcome 跨回推理保留受保护事实的来源要求",.result _ @Continuity.no_invented_outcome),
+  ("relief_clears_crisis 病缓结束当次危急状态",.result _ @Longitudinal.relief_clears_crisis),
+  ("relief_keeps_experience 病缓保留照护者的求援经历",.result _ @Longitudinal.relief_keeps_experience),
+  ("with_experience 第九十回求援后可再次求援、另求协助及拒调",.result _ Longitudinal.with_experience),
+  ("without_first_rescue 第九十回未求援时第九十七回仍可拒调",.result _ Longitudinal.without_first_rescue),
   ("origin 每个有效前提均能回溯到截点前的记录",.auxiliary _ @origin),
   ("mem_available 枚举恰好包含所有满足条件的行动",.auxiliary _ @mem_available),
   ("mem_paths 给定步数的路径与逐步执行一致",.auxiliary _ @mem_paths),
@@ -177,7 +187,7 @@ def catalogue : List (String × Judgement) := [
   ("response_to_crisis 第九十七回守候和求援均有依据",.result _ response_to_crisis),
   ("timing_of_evidence 婚礼与死亡证据位置不同",.result _ timing_of_evidence),
   ("report_and_flashback 报丧、倒叙、饮用、死亡与送葬可区分",.result _ report_and_flashback),
-  ("death_requires_narration 推演中的死亡均有叙述前提",.result _ @death_requires_narration),
+  ("death_requires_narration 局部事实推理中的已故记录均有叙述前提",.result _ @death_requires_narration),
   ("no_posthumous_move 已故人物退出双人行动",.result _ @no_posthumous_move),
   ("policy_and_disclosure 第九十回禁传与第九十六回泄露婚讯并存",.result _ policy_and_disclosure),
   ("club_and_lessons 第七十回忧及宝玉功课后出现暂缓起社的选择",.result _ club_and_lessons),
