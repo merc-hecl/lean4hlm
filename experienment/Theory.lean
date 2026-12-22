@@ -1,3 +1,4 @@
+import experienment.Intervention
 import Hlm.Life
 import experienment.Longitudinal
 import Hlm.Terminal
@@ -156,6 +157,26 @@ def uniqueOutsideGift : Prop :=
     available u = [] → available v = [] → ∀ f, f ∈ u ↔ f ∈ v
 
 def catalogue : List (String × Judgement) := [
+  ("future_blind 补入截点以后任意观测不影响病程输入",.result _ @Causal.future_blind),
+  ("stopped 体力耗尽后观测和行动都无法恢复生命或动用资源",.result _ @Causal.stopped),
+  ("exhausted 正容量下耗尽的必要充分条件",.auxiliary _ @Causal.exhausted),
+  ("reserve_bound 任意期数的体力都不超过容量",.result _ @Causal.reserve_bound),
+  ("stock_balance 消耗的库存和剩余库存之和等于原库存",.result _ @Causal.stock_balance),
+  ("budget_bound 任意决策序列中获批次数不超过公费额度",.result _ @Causal.budget_bound),
+  ("blocked_request 转报受阻且无替代渠道时新申请无法获批",.auxiliary _ @Causal.blocked_request),
+  ("decision_complete 枚举覆盖每一种调派和求援决策",.auxiliary _ @Causal.decision_complete),
+  ("frontier_exact 逐期合并相同状态恰好覆盖所有等长决策序列",.result _ @Causal.frontier_exact),
+  ("earlier_relief 示例参数下第九十回饮水和释疑后体力可以回升",.result _ @Causal.earlier_relief),
+  ("opposite_outcomes 示例参数下第九十六回吐血后七期内有生死两种结果",.result _ @Causal.opposite_outcomes),
+  ("relapse_before_bleeding 惊悸诱发假设下第九十六回未读吐血记录即可得出两种后果",.result _ Causal.relapse_before_bleeding),
+  ("delayed_aid 假定转报成功时追加用药至少延迟一期",.result _ Causal.delayed_aid),
+  ("nutrition_assumption 同获续供时食疗是否有效改变示例结论",.result _ Causal.nutrition_assumption),
+  ("timing_of_supply 第九十七回同一续供条件在两个截点开始有不同结果",.result _ Causal.timing_of_supply),
+  ("no_repeated_spending 支出后任意后续决策均无法再次动用该笔私款",.result _ @Causal.no_repeated_spending),
+  ("private_settlement 假设到账后方可私购，预支仍受阻",.result _ Causal.private_settlement),
+  ("gate_closes 示例参数下第九十七回转报条件改变同一求援策略的结果",.result _ @Causal.gate_closes),
+  ("all_blocked 示例参数下转报受阻后任意六期决策均耗尽体力",.result _ @Causal.all_blocked),
+  ("stable_without_new_events 示例参数下第九十六回求援后可达无新事件时持续存活的状态",.result _ @Causal.stable_without_new_events),
   ("mask_invariant 移除所有待检验的表中关系不会改变跨回推演",.result _ @Continuity.mask_invariant),
   ("continuous 分段回放与连续回放一致",.auxiliary _ @Continuity.continuous),
   ("observation_blind 被检验的关系不会作为观察输入",.auxiliary _ @Continuity.observation_blind),

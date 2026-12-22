@@ -1,3 +1,4 @@
+import Hlm.Forecast
 import experienment.Theory
 
 namespace Hlm.Text
@@ -150,6 +151,8 @@ def audit (chs : Array Story.Corpus.Chapter) (detail : Bool) : String := Id.run 
       rows.map fun (n,h,k,b) =>
         let refs := (entries.filter (·.chapter == n)).map fun e => toString e.line
         s!"{n},{h},{k},{b},{String.intercalate " " refs}"
+  else
+    output := output ++ [s!"病程观测 {Causal.samples.length} 处  course 查看观测期，forecast 推演后续，intervene 对照干预，sensitivity 比较假设"]
   return String.intercalate "\n" output
 
 def explainAction (s : State) (es : List Entry) (name : String) : Except String String := do
@@ -227,6 +230,9 @@ def longitudinal (es : List Entry) (cmd : String) (args : List String) : Except 
   | _,_ => throw "用法为 evolve 截点 [关系]、ledger 截点、contrast 截点 行号…、vary 截点 行动…"
 
 def inquiry (chs : Array Story.Corpus.Chapter) (args : List String) : Except String String := do
+  if let cmd :: pos :: opts := args then
+    if ["course","forecast","intervene","sensitivity"].contains cmd then
+      return ← Causal.query chs (← parseCut chs pos) cmd opts
   verify chs entries
   if args == ["audit"] || args == ["audit","all"] then return audit chs (args.length == 2)
   if args == ["rules"] then return ruleAudit
@@ -234,7 +240,7 @@ def inquiry (chs : Array Story.Corpus.Chapter) (args : List String) : Except Str
     let rows := Experienment.catalogue.map fun (title,j) => s!"{label j.level}  {title}"
     return String.intercalate "\n" (s!"公理  {Experienment.premises.length} 条有出处的文本前提" :: rows)
   let command :: pos :: inputs := args |
-    if args.isEmpty then return audit chs false else throw "请输入 audit、life、state、ask、person、axioms、theory、rules、evolve、ledger、contrast、vary、refs、why、actions、walk、terminal 或 future"
+    if args.isEmpty then return audit chs false else throw "请输入 audit、life、state、ask、person、axioms、theory、rules、course、forecast、intervene、sensitivity、evolve、ledger、contrast、vary、refs、why、actions、walk、terminal 或 future"
   let c ← parseCut chs pos
   let es := entries.filter (visible c)
   if ["evolve","ledger","contrast","vary"].contains command then return ← longitudinal es command inputs
@@ -268,7 +274,11 @@ def inquiry (chs : Array Story.Corpus.Chapter) (args : List String) : Except Str
     return String.intercalate "\n" rows
   | "state",[] =>
     let rows := (es.filter (·.chapter == c.chapter)).map Entry.show
-    return String.intercalate "\n" <| ["各项最近记录"] ++ w.history.map Observation.show ++ ["本回材料"] ++ rows
+    let observed := Causal.samples.filter (Causal.before c)
+    let summary := if observed.isEmpty then [] else
+      [Causal.heading observed,"示例假设  " ++ Causal.parameters Experienment.Causal.exampleLaws,
+       Causal.status (Causal.estimate Experienment.Causal.exampleLaws Experienment.Causal.watch c)]
+    return String.intercalate "\n" <| summary ++ ["原文各项最近记录"] ++ w.history.map Observation.show ++ ["本回材料"] ++ rows
   | "actions",_ | "walk",_ =>
     let mut t := w
     let mut rows := #[]
@@ -302,6 +312,6 @@ def inquiry (chs : Array Story.Corpus.Chapter) (args : List String) : Except Str
     if ps.isEmpty then return "当前规则未推出指定长度的路径，其他可能性待考"
     return String.intercalate "\n" <| ps.map fun (as,_) =>
       if as.isEmpty then "初态" else String.intercalate " → " (as.map Action.name)
-  | _, _ => throw "命令为 audit、life、state、ask、person、axioms、theory、rules、evolve、ledger、contrast、vary、refs、why、actions、walk、terminal、future、source 或 simulate"
+  | _, _ => throw "命令为 audit、life、state、ask、person、axioms、theory、rules、course、forecast、intervene、sensitivity、evolve、ledger、contrast、vary、refs、why、actions、walk、terminal、future、source 或 simulate"
 
 end Hlm.Text

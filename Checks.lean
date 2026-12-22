@@ -229,6 +229,114 @@ def commandChecks : IO Unit := do
     check ((query standard args).toOption.isNone) s!"异常输入被接受 {args}"
   IO.println "命令行查询与无效输入通过"
 
+open Hlm.Text Hlm.Text.Causal Experienment.Causal in
+def causalChecks : IO Unit := do
+  let chs ← Corpus.read
+  let _ ← unwrap (validate chs samples)
+  let p := exampleLaws
+  let cut : Cut := ⟨96,some 23516⟩
+  let base := atLine 96 23516
+  let seen := samples.filter (before cut)
+  let truncated := chs.extract 0 96
+  let some ch := truncated[95]? | throw (IO.userError "第九十六回缺失")
+  let partialBook := truncated.set! 95 {ch with lines := ch.lines.extract 0 (23516 - ch.first + 1)}
+  let args := ["forecast","96@23516","9","诱发"]
+  let report ← unwrap (inquiry chs args)
+  check (report == (← unwrap (inquiry partialBook args)) && report.contains "期末死亡" &&
+    report.contains "期末存活" && !report.contains "23564") "截去吐血起的全部后文，病程预测发生变化"
+  check (base == replay p watch (seen.flatMap Sample.input)) "病程使用了后文"
+  check (samples.all (·.chapter < 98) && !(samples.any (fun r => [22252,22973].contains r.line)))
+    "病程观察混入结局或病缓记录"
+  check (estimate p watch ⟨120,none⟩ == estimate p watch ⟨97,none⟩) "第九十八回以后的结局影响预测"
+  check (grid.length == 2592 && grid.eraseDups.length == grid.length) "参数网格有遗漏或重复"
+  for r in samples do
+    let c : Cut := ⟨r.chapter,some r.line⟩
+    let s := estimate p watch c
+    check (s == replay p watch ((samples.filter (·.line ≤ r.line)).flatMap Sample.input))
+      s!"未来输入泄漏 L{r.line}"
+    check (s.body.reserve > 0 && s.body.reserve ≤ p.capacity) s!"示例参数与在世证据冲突 L{r.line}"
+    for d in decisions do
+      let a := allocate p s d
+      let staff := a.duties.map Prod.fst
+      check (staff == s.house.staff && staff.eraseDups == staff) "人员重复分派"
+      check (countDuty a.duties .«求援» == 0 || countDuty a.duties .«留守» > 0) "无人代守仍可离开求援"
+      check (a.supply == .«无» || countDuty a.duties .«留守» > 0) "无人协助仍能补给"
+      check (!s.body.refusing || !a.medication) "拒药时仍用药"
+      check (!a.accepted || (countDuty a.duties .«求援» > 0 && s.house.publicReport)) "无求援获批"
+    for t in frontier p s 4 do
+      let some ds := pathTo p s t 4 | throw (IO.userError "缺少可达路径")
+      check (ds.length == 4 && project p s ds == t) "合并状态后路径无法重放"
+  let fluid := observe (observe (atLine 89 22190) .«水在手») .«愿饮»
+  let dry := {p with foodEffect := false}
+  check ((allocate p fluid watch).supply == .«白水» && advance p fluid watch == advance dry fluid watch &&
+    !(advance dry fluid watch).body.fasting) "饮水与食疗的作用混同"
+  let money := atLine 83 20834
+  let paid := {p with transfer := true}
+  let received := advance paid money watch
+  check (money.house.advanceDenied && money.house.grant == .«受托» &&
+    (advance p money watch).house.grant == .«受托» && received.house.grant == .«收到»)
+    "受托、拒绝预支与到账未区分"
+  let ill := observe received .«吐血»
+  let spent := advance paid ill watch
+  check ((allocate paid ill watch).supply == .«私购» && spent.house.grant == .«已用» &&
+    (allocate paid spent watch).supply == .«无») "私助重复消费"
+  let food := atLine 45 11478
+  check (food.house.stock == 1 && (atLine 52 12988).house.stock == 0 &&
+    (atLine 57 14189).house.stock == 0) "库存与转述供给混同"
+  let hungry := atLine 89 22190
+  let both := atLine 96 23564
+  let alone := replay p watch (inputs ⟨96,some 23564⟩ (samples.filter (·.line != 744)))
+  check ((allocate p both request).accepted && !(allocate p alone request).accepted)
+    "代守未限制求援"
+  check ((allocate {p with renew := true} hungry request).supply == .«无» &&
+    (allocate {p with renew := true} both request).supply == .«续供») "补给越过摄入条件"
+  let blocked := atLine 97 23679
+  let relay := {p with relay := Relay.«园务»}
+  let late := atLine 97 23779
+  check (!(allocate relay blocked request).accepted && (allocate relay late request).accepted &&
+    !(allocate relay late ⟨false,true⟩).accepted) "园务渠道或调派冲突失效"
+  let last := project p blocked (List.replicate 6 request)
+  check (last.body.reserve == 0 && (allocate p last request).duties.isEmpty &&
+    (samples.flatMap Sample.input).foldl (ingest paid request) last == last) "死亡后仍能行动"
+  check (classify p both 7 == .«均可达» && classify p blocked 6 == .«均死亡» &&
+    classify {p with persistent := false} blocked 6 == .«均存活» &&
+    classify {p with authorizations := 0} both 7 == .«均死亡») "关键条件敏感性异常"
+  let mut schedules : List (List Decision) := [[]]
+  for _ in [:6] do
+    schedules := schedules.flatMap fun ds => decisions.map (· :: ds)
+  let delivery := {p with relay := Relay.«偶达»}
+  let merged := paired p delivery blocked 6
+  let brute := (schedules.map (fun ds => (project p blocked ds,project delivery blocked ds))).eraseDups
+  check (brute.length == merged.length && merged.all fun u =>
+    brute.contains (u.baseline,u.changed) && u.schedule.length == 6 &&
+    project p blocked u.schedule == u.baseline && project delivery blocked u.schedule == u.changed)
+    "合并后的干预结果与全部 4096 种决策序列不一致"
+  for law in grid do
+    let initial := estimate law watch ⟨97,none⟩
+    let outcomes := frontier law initial 6
+    check (!outcomes.isEmpty && outcomes.all fun u => u.body.reserve ≤ law.capacity &&
+      u.house.issued ≤ law.authorizations && u.house.stock ≤ initial.house.stock &&
+      (initial.body.reserve > 0 || u == initial)) "参数组合越过资源或生命边界"
+  for (queryArgs,expected) in [
+      (["intervene","97@23679","6","续供"],"死亡→存活  1 种"),
+      (["intervene","97","6","续供"],"死亡→死亡  1 种"),
+      (["intervene","97@23679","6","偶达"],"死亡→存活  4 种"),
+      (["intervene","96","7","额度=0"],"存活→死亡  5 种"),
+      (["course","97","容量=8"],"后续在世观测冲突"),
+      (["forecast","97","6","续供"],"期末存活"),
+      (["forecast","97@23679","6","续供","仅进食"],"期末死亡"),
+      (["forecast","97@23679","6","续供"],"期末存活"),
+      (["sensitivity","97","6"],"观测期耗尽 504  均存活 1314  均死亡 670  均可达 104")] do
+    let value ← unwrap (inquiry chs queryArgs)
+    check (value.contains expected) s!"病程查询异常 {queryArgs}"
+  for invalid in [["course","1"],["intervene","97","6","容量=20"],["forecast","96","-1"],["forecast","96","121"],
+      ["forecast","96","7","容量=0"],["forecast","96","7","转报","偶达"],
+      ["forecast","96","7","已故"],["sensitivity","97","6","续供"]] do
+    check ((inquiry chs invalid).toOption.isNone) s!"无效病程参数未拒绝 {invalid}"
+  let zero ← unwrap (inquiry chs ["forecast","96","0"])
+  check (zero.contains "可达状态 1 种" && !zero.contains "第1期") "零期改变状态"
+  IO.println s!"病程 {samples.length} 处，参数 {grid.length} 组，验证截断底本、资源约束和所有截点四期路径"
+
 open Hlm.Text Hlm.Text.Continuity in
 def continuityChecks : IO Unit := do
   let history := replay full empty entries
@@ -354,6 +462,7 @@ def evidenceChecks : IO Unit := do
 end StoryChecks
 
 def main : IO Unit := do
+  StoryChecks.causalChecks
   StoryChecks.continuityChecks
   StoryChecks.evidenceChecks
   StoryChecks.chapterChecks
