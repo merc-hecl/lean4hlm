@@ -189,7 +189,8 @@ def modelChecks : IO Unit := do
   let pairs := Agency.paired r crisis
   check (pairs.all (fun p => p.1.1.actor != p.1.2.actor) &&
     pairs.any (fun e => e.1 == (.eat,.tend .zijuan .daiyu) && e.2.alive .daiyu)) "同一期行动"
-  let some endState := Agency.play r crisis Simulation.recovery | throw (IO.userError "恢复路径非法")
+  let recovery : List Agency.Move := [.rest .daiyu, .rest .daiyu, .transfer .grandmother, .rent, .teach]
+  let some endState := Agency.play r crisis recovery | throw (IO.userError "恢复路径非法")
   check (independent r (continueFast r endState 10000) .daiyu) "持续独立"
   IO.println s!"全本 120 回，逐回核对 {total} 个后继，第58回后三期重放 {ps.length} 条路径"
 
