@@ -1,4 +1,6 @@
 import experienment.Intervention
+import experienment.Joint
+import experienment.StrategyCare
 import experienment.Independence
 import Hlm.Life
 import experienment.Longitudinal
@@ -165,7 +167,20 @@ def catalogue : List (String × Judgement) := [
   ("no_marker 局部行动保持上述五类关系的缺失",.auxiliary _ @Independence.no_marker),
   ("can_depart 第十二回登舟前已有赴扬州启程的依据",.result _ Independence.can_depart),
   ("no_wage_or_estate 任意截点后的局部行动都未推出黛玉受薪、继承、受聘、自有住所或正式离府",.result _ @Independence.no_wage_or_estate),
-  ("no_household_fixed_point 清空第五十八回的家庭资源后，示例病程在无新事件时保持原状",.result _ @Independence.no_household_fixed_point),
+  ("authorized 联合行动须有文本依据且黛玉仍在世，事实更新与局部规则一致",.auxiliary _ @Joint.authorized),
+  ("joint_run 同期多项行动保留每一步的文本前提及局部推演结果",.result _ @Joint.joint_run),
+  ("income_invariant 照护决策不更改收入来源",.auxiliary _ @Joint.income_invariant),
+  ("no_income_from_events 原文观测不会引入未经核实的固定收入",.result _ @Joint.no_income_from_events),
+  ("no_subsistence_from_care 任意截点仅靠照护决策均无法实现经济自给",.result _ @Joint.no_subsistence_from_care),
+  ("departure_with_escort 第十二回启程后处于旅途，尚未独立生活",.result _ Joint.departure_with_escort),
+  ("water_and_meals 答应喝水、实际饮水和重新进食分开结算",.result _ Joint.water_and_meals),
+  ("bedside 紫鹃独守时无法外出求援，雪雁回来后才有代守人手",.result _ Joint.bedside),
+  ("care_outcomes 第九十七回立即求援与延后求援的六期结果，初次求援可重新安排代守",.result _ Joint.care_outcomes),
+  ("cash_conservation 余额、收入、食宿开销和缺口满足收支恒等式",.auxiliary _ @Independence.cash_conservation),
+  ("deficit_loss 食宿缺口无法靠照护或休养抵消",.auxiliary _ @Independence.deficit_loss),
+  ("deficit_exhaustion 固定收入低于持续开支时，任意决策最终均耗尽体力",.result _ @Independence.deficit_exhaustion),
+  ("unsupported_limit 清空第五十八回的家庭资源且无其他收入时，第七期体力为二，第八期耗尽",.result _ @Independence.unsupported_limit),
+  ("funded_healthy 有独立住所安排和足额收入时，健康初态可持续自给",.result _ @Independence.funded_healthy),
   ("future_blind 补入截点以后任意观测不影响病程输入",.result _ @Causal.future_blind),
   ("stopped 体力耗尽后观测和行动都无法恢复生命或动用资源",.result _ @Causal.stopped),
   ("exhausted 正容量下耗尽的必要充分条件",.auxiliary _ @Causal.exhausted),
@@ -177,11 +192,17 @@ def catalogue : List (String × Judgement) := [
   ("frontier_exact 逐期合并相同状态恰好覆盖所有等长决策序列",.result _ @Causal.frontier_exact),
   ("earlier_relief 示例参数下第九十回饮水和释疑后体力可以回升",.result _ @Causal.earlier_relief),
   ("opposite_outcomes 示例参数下第九十六回吐血后七期内有生死两种结果",.result _ @Causal.opposite_outcomes),
-  ("relapse_before_bleeding 惊悸诱发假设下第九十六回未读吐血记录即可得出两种后果",.result _ Causal.relapse_before_bleeding),
+  ("relapse_before_bleeding 惊悸诱发假设下，紫鹃取帕离开与秋纹到场后求援条件不同",.result _ Causal.relapse_before_bleeding),
   ("delayed_aid 假定转报成功时追加用药至少延迟一期",.result _ Causal.delayed_aid),
   ("nutrition_assumption 同获续供时食疗是否有效改变示例结论",.result _ Causal.nutrition_assumption),
-  ("timing_of_supply 第九十七回同一续供条件在两个截点开始有不同结果",.result _ Causal.timing_of_supply),
+  ("timing_of_supply 第九十七回末立即续供和再等一期有不同结果",.result _ Causal.timing_of_supply),
   ("no_repeated_spending 支出后任意后续决策均无法再次动用该笔私款",.result _ @Causal.no_repeated_spending),
+  ("stages_exact 逆向推演保留且仅保留可应对全部外部响应的初态",.auxiliary _ @Causal.stages_exact),
+  ("guaranteed_iff 计算结果等价于逐期先决策再面对任意外部响应",.result _ @Causal.guaranteed_iff),
+  ("outcomes_exact 联合枚举恰好覆盖全部决策和外部响应序列",.result _ @Causal.outcomes_exact),
+  ("uncertain_rescue 第九十七回转报受阻时，可保五期存活，第六期有存活路径且依赖外部响应",.result _ Causal.uncertain_rescue),
+  ("responses_exact 逐期转报、审批和常规送药的枚举恰好覆盖所有允许的响应序列",.result _ @Causal.responses_exact),
+  ("regular_care 第九十七回仍请医的记录允许检验常规送药，在没有追加申请时生死均可达",.result _ Causal.regular_care),
   ("private_settlement 假设到账后方可私购，预支仍受阻",.result _ Causal.private_settlement),
   ("gate_closes 示例参数下第九十七回转报条件改变同一求援策略的结果",.result _ @Causal.gate_closes),
   ("all_blocked 示例参数下转报受阻后任意六期决策均耗尽体力",.result _ @Causal.all_blocked),

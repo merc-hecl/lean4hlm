@@ -43,7 +43,6 @@ def cancels (new old : Fact) : Bool :=
   | .«转交» => old.a == new.a && old.b == new.b && [.«私助待交»,.«持款»].contains old.rel
   | .«助饮» => old.a == new.a && old.b == new.b && old.rel == .«饮品在手»
   | .«服药» => new.a == old.a && old.rel == .«拒药»
-  | .«再获饮用» => new.a == old.a && old.rel == .«绝粒»
   | .«离府» => old.a == new.a && [.«重病照护»,.«看护»,.«述随侍»].contains old.rel
   | .«婚讯冲突» => new.a == old.a && old.rel == .«猜测婚配»
   | .«供给有报» => new.b == old.b && old.rel == .«另寻供给»

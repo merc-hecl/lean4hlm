@@ -243,7 +243,15 @@ def causalChecks : IO Unit := do
   let args := ["forecast","96@23516","9","诱发"]
   let report ← unwrap (inquiry chs args)
   check (report == (← unwrap (inquiry partialBook args)) && report.contains "期末死亡" &&
-    report.contains "期末存活" && !report.contains "23564") "截去吐血起的全部后文，病程预测发生变化"
+    !report.contains "期末存活" && !report.contains "23564") "截去吐血起的全部后文，病程预测发生变化"
+  let beforeBlood := ["forecast","96@23557","9","诱发"]
+  let atDoor := truncated.set! 95 {ch with lines := ch.lines.extract 0 (23557 - ch.first + 1)}
+  let assisted ← unwrap (inquiry atDoor beforeBlood)
+  check (assisted == (← unwrap (inquiry chs beforeBlood)) && assisted.contains "期末存活" &&
+    assisted.contains "期末死亡" && !assisted.contains "23564") "秋纹到场后的推演依赖吐血后文"
+  check (base.house.staff.isEmpty && (atLine 96 23537).house.staff == [.«紫鹃»] &&
+    (atLine 96 23557).house.staff == [.«秋纹»,.«紫鹃»] &&
+    (atLine 97 23572).house.staff == [.«雪雁»,.«紫鹃»]) "取帕、搀扶、归房时序不符"
   check (base == replay p watch (seen.flatMap Sample.input)) "病程使用了后文"
   check (samples.all (·.chapter < 98) && !(samples.any (fun r => [22252,22973].contains r.line)))
     "病程观察混入结局或病缓记录"
@@ -269,7 +277,9 @@ def causalChecks : IO Unit := do
   let fluid := observe (observe (atLine 89 22190) .«水在手») .«愿饮»
   let dry := {p with foodEffect := false}
   check ((allocate p fluid watch).supply == .«白水» && advance p fluid watch == advance dry fluid watch &&
-    !(advance dry fluid watch).body.fasting) "饮水与食疗的作用混同"
+    (advance dry fluid watch).body.fasting) "饮水与食疗的作用混同"
+  check ((available (known ⟨90,some 22236⟩ entries)).all (·.law != .serve))
+    "第一口饮水后同次助饮仍可重复"
   let money := atLine 83 20834
   let paid := {p with transfer := true}
   let received := advance paid money watch
@@ -285,16 +295,60 @@ def causalChecks : IO Unit := do
     (atLine 57 14189).house.stock == 0) "库存与转述供给混同"
   let hungry := atLine 89 22190
   let both := atLine 96 23564
-  let alone := replay p watch (inputs ⟨96,some 23564⟩ (samples.filter (·.line != 744)))
+  let alone := observe both (.«离开» .«秋纹»)
   check ((allocate p both request).accepted && !(allocate p alone request).accepted)
     "代守未限制求援"
   check ((allocate {p with renew := true} hungry request).supply == .«无» &&
     (allocate {p with renew := true} both request).supply == .«续供») "补给越过摄入条件"
+  let first := {atLine 97 23677 with house.experienced := false}
+  let prepared := advance p first request
+  check (!prepared.house.experienced && prepared.house.covered && !prepared.house.pending &&
+    (advance p prepared request).house.pending && (advance p prepared request).house.experienced &&
+    !(advance p prepared watch).house.covered) "未求援过时应先安排雪雁代守，再行求援"
   let blocked := atLine 97 23679
   let relay := {p with relay := Relay.«园务»}
   let late := atLine 97 23779
   check (!(allocate relay blocked request).accepted && (allocate relay late request).accepted &&
-    !(allocate relay late ⟨false,true⟩).accepted) "园务渠道或调派冲突失效"
+    (allocate relay late ⟨false,true⟩).accepted &&
+    !(allocate relay (atLine 97 23770) ⟨false,true⟩).accepted) "园务渠道或调派冲突失效"
+  let atHome := estimate p watch ⟨58,none⟩
+  let outside := {atHome with house := emptyHouse}
+  check (atHome.house.living.residence == .«贾府» && !atHome.independent &&
+    (frontier p outside 7).all (·.body.reserve == 2) &&
+    (frontier p outside 8).all (·.body.reserve == 0)) "失去食宿后仍可无限恢复"
+  for place in [Residence.«租住»,.«自有住所»] do
+    for cash in [:6] do
+      for income in [:4] do
+        let l : Living := ⟨place,false,cash,income⟩
+        let t := {outside with house.living := l}
+        for n in [:24] do
+          let u := project p t (List.replicate n watch)
+          let loss := n * l.cost - (cash + n * income)
+          check (u.body.reserve == p.capacity - loss && u.independent == (l.cost ≤ income))
+            s!"第{n}期收支与体力不符 {cash} {income}"
+  check ((atLine 89 22181).body.restricting && !(atLine 89 22181).body.fasting &&
+    (atLine 90 22232).house.bowl == some .«白水» && (atLine 90 22236).house.bowl.isNone &&
+    (atLine 90 22236).body.fasting && (atLine 90 22236).body.refusing &&
+    !(atLine 91 22500).body.fasting) "减食、绝粒、饮水或复食时序错误"
+  check ((atLine 83 20738).house.bowl.isSome && (atLine 83 20740).house.bowl.isNone &&
+    (atLine 87 21658).house.bowl.isNone && (atLine 87 21669).house.bowl.isSome &&
+    (atLine 87 21673).house.bowl.isNone) "把应允当成喝汤"
+  check (!(allocate p (atLine 97 23591) watch).medication && (atLine 97 23674).house.taken &&
+    (atLine 97 23578).body.despair && !(atLine 97 23578).body.refusing &&
+    (atLine 97 23680).house.attending) "诊视、服药或求死意向混同"
+  let pending := advance p both request
+  let refused := advance p (observe pending .«拒药») watch
+  check (pending.house.pending && refused.house.pending && refused.house.issued == 1 &&
+    !(allocate p refused request).accepted && !(allocate p refused request).medication)
+    "拒药后丢失待用药或重复申请"
+  check ((atLine 90 22206).house.staff == [.«雪雁»] && (atLine 90 22226).house.staff.length == 2 &&
+    (atLine 97 23682).house.staff == [.«紫鹃»] && (atLine 97 23716).house.staff == [.«雪雁»] &&
+    (atLine 97 23788).house.staff == [.«李纨»,.«紫鹃»]) "在场人员与原文不符"
+  let sent := advance p late ⟨false,false⟩
+  check (!sent.house.drafted && !sent.house.staff.contains .«雪雁» &&
+    sent.house.staff.contains .«紫鹃» && (advance p sent request).house.staff == sent.house.staff)
+    "调派重复执行或已拒调的紫鹃离开"
+  check ((advance paid blocked watch).house.grant == .«下落未明») "过期委托凭空到账"
   let last := project p blocked (List.replicate 6 request)
   check (last.body.reserve == 0 && (allocate p last request).duties.isEmpty &&
     (samples.flatMap Sample.input).foldl (ingest paid request) last == last) "死亡后仍能行动"
@@ -311,6 +365,32 @@ def causalChecks : IO Unit := do
     brute.contains (u.baseline,u.changed) && u.schedule.length == 6 &&
     project p blocked u.schedule == u.baseline && project delivery blocked u.schedule == u.changed)
     "合并后的干预结果与全部 4096 种决策序列不一致"
+  check (guaranteed p blocked 5 && !guaranteed p blocked 6 && possible p blocked 6)
+    "可达性与照护者能保证的期限混同"
+  let ongoing := atLine 97 23680
+  let delivered : Response := ⟨false,false,true⟩
+  let failed : Response := ⟨true,false,false⟩
+  let approved : Response := ⟨true,true,false⟩
+  check (responseStep p blocked watch delivered == advance p blocked watch &&
+    (responseStep p ongoing watch delivered).body.acute < ongoing.body.acute &&
+    !(responseStep p ongoing request failed).house.pending &&
+    (responseStep p ongoing request approved).house.pending &&
+    (responseStep p last request approved) == last) "常规送药、报信与公费审批未分离"
+  for initial in [ongoing, atLine 97 23770, last, atHome] do
+    let rec tree (s : Model) : Nat → Bool
+      | 0 => s.body.reserve > 0
+      | n+1 => decisions.any fun d => responses.all fun r => tree (responseStep p s d r) n
+    for n in [:4] do
+      check (tree initial n == guaranteed p initial n) "逆向推演结果与决策树不符"
+  for d in [watch,request] do
+    let mut traces : List (List Response) := [[]]
+    for _ in [:4] do
+      traces := traces.flatMap fun rs => responses.map (· :: rs)
+    let bruteResponses := (traces.map fun rs =>
+      rs.foldl (fun u r => responseStep p u d r) ongoing).eraseDups
+    let mergedResponses := responseFrontier p ongoing d 4
+    check (bruteResponses.length == mergedResponses.length &&
+      bruteResponses.all mergedResponses.contains) "逐期响应去重后遗漏结果"
   for law in grid do
     let initial := estimate law watch ⟨97,none⟩
     let outcomes := frontier law initial 6
@@ -318,18 +398,33 @@ def causalChecks : IO Unit := do
       u.house.issued ≤ law.authorizations && u.house.stock ≤ initial.house.stock &&
       (initial.body.reserve > 0 || u == initial)) "参数组合越过资源或生命边界"
   for (queryArgs,expected) in [
+      (["responses","97@23679","6"],"持续留守 6 期  存活 0 种"),
+      (["responses","97@23680","6"],"持续留守 6 期  存活"),
+      (["after","97@23677","5","紫鹃为黛玉求援"],"期末存活"),
+      (["after","83@20834","0","周瑞家的向紫鹃转交银两"],"私助 已转交"),
+      (["after","96@23515","0","黛玉听到傻大姐透露的婚讯"],"忧虑 是"),
+      (["after","96@23515","0","黛玉听到傻大姐透露的婚讯，黛玉向傻大姐追问"],"推演所得"),
+      (["after","45@11468","0","黛玉一方收下宝钗赠物"],"库存 1"),
+      (["after","12@2603","1","黛玉启程投往林如海处"],"居所 在途"),
+      (["after","48@12055","1","黛玉向香菱讲诗"],"每期收入 0"),
+      (["care","97@23677","5"],"后续 均可达"),
+      (["living","58","8","租住","0","0"],"期末死亡"),
+      (["living","58","20","租住","0","2"],"自给 是"),
       (["intervene","97@23679","6","续供"],"死亡→存活  1 种"),
-      (["intervene","97","6","续供"],"死亡→死亡  1 种"),
+      (["intervene","97","6","续供"],"死亡→存活  1 种"),
       (["intervene","97@23679","6","偶达"],"死亡→存活  4 种"),
       (["intervene","96","7","额度=0"],"存活→死亡  5 种"),
       (["course","97","容量=8"],"后续在世观测冲突"),
       (["forecast","97","6","续供"],"期末存活"),
       (["forecast","97@23679","6","续供","仅进食"],"期末死亡"),
       (["forecast","97@23679","6","续供"],"期末存活"),
-      (["sensitivity","97","6"],"观测期耗尽 504  均存活 1314  均死亡 670  均可达 104")] do
+      (["sensitivity","97","6"],"观测期耗尽 378  均存活 1656  均死亡 520  均可达 38")] do
     let value ← unwrap (inquiry chs queryArgs)
     check (value.contains expected) s!"病程查询异常 {queryArgs}"
-  for invalid in [["course","1"],["intervene","97","6","容量=20"],["forecast","96","-1"],["forecast","96","121"],
+  for invalid in [["forecast","98@23950","6"],["care","120","3"],["living","58","2","租住","-1","1"],
+      ["after","97@23677","1","紫鹃为黛玉求援，紫鹃守候黛玉"],
+      ["after","96@23515","0","黛玉向傻大姐追问，黛玉听到傻大姐透露的婚讯"],
+      ["after","58","1","贾母移交林家财产"],["after","90@22236","0","紫鹃协助黛玉饮用"],["course","1"],["intervene","97","6","容量=20"],["forecast","96","-1"],["forecast","96","121"],
       ["forecast","96","7","容量=0"],["forecast","96","7","转报","偶达"],
       ["forecast","96","7","已故"],["sensitivity","97","6","续供"]] do
     check ((inquiry chs invalid).toOption.isNone) s!"无效病程参数未拒绝 {invalid}"

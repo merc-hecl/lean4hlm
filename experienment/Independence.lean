@@ -102,20 +102,100 @@ def withoutHousehold : Model :=
   let p := Causal.exampleLaws
   { estimate p Causal.watch ⟨58,none⟩ with house := (start p).house }
 
-open Hlm.Text.Causal in
-theorem no_household_fixed_point (ds : List Decision) :
-    withoutHousehold.body.reserve > 0 ∧
-    Hlm.Text.Causal.project Causal.exampleLaws withoutHousehold ds = withoutHousehold := by
-  constructor
-  · decide +kernel
-  have fixed (d : Decision) :
-      Hlm.Text.Causal.advance Causal.exampleLaws withoutHousehold d = withoutHousehold := by
-    obtain ⟨a,b⟩ := d
-    cases a <;> cases b <;> decide +kernel
-  induction ds with
-  | nil => rfl
+open Hlm.Text.Causal
+
+theorem cash_conservation (l : Living) :
+    l.pay.cash + l.cost = l.cash + l.income + l.shortfall := by
+  simp only [Living.pay, Living.shortfall]
+  omega
+
+theorem deficit_loss (p : Laws) (s : Model) (d : Decision)
+    (h : 0 < s.house.living.shortfall) :
+    (Hlm.Text.Causal.advance p s d).body.reserve ≤ s.body.reserve - s.house.living.shortfall := by
+  by_cases dead : s.body.reserve = 0
+  · simp [Hlm.Text.Causal.advance, dead]
+  have rest : (balance p s.body (allocate p s d) s.house.living).rest = 0 := by
+    simp [balance, Nat.ne_of_gt h]
+  simp only [Hlm.Text.Causal.advance,beq_iff_eq,dead,↓reduceIte,Hlm.Text.Causal.update,change,rest]
+  split <;> omega
+
+def resourcesLeft (p : Laws) (s : Model) : Nat :=
+  if s.house.living.cash = 0 then s.body.reserve else p.capacity + s.house.living.cash
+
+theorem deficit_exhaustion (p : Laws) (s : Model) (ds : List Decision)
+    (gap : s.house.living.income < s.house.living.cost)
+    (time : resourcesLeft p s ≤ ds.length) :
+    (Hlm.Text.Causal.project p s ds).body.reserve = 0 := by
+  induction ds generalizing s with
+  | nil =>
+    simp [resourcesLeft] at time
+    split at time <;> simp_all [Hlm.Text.Causal.project]
   | cons d ds ih =>
-    unfold Hlm.Text.Causal.project at *
-    rw [List.foldl_cons, fixed, ih]
+    by_cases dead : s.body.reserve = 0
+    · rw [show Hlm.Text.Causal.project p s (d::ds) = s from Causal.stopped p s dead [] d _]
+      exact dead
+    let t := Hlm.Text.Causal.advance p s d
+    have paid : t.house.living = s.house.living.pay := by
+      simp [t,Hlm.Text.Causal.advance,dead,settle]
+    have costs : s.house.living.cost ≤ s.house.living.pay.cost := by
+      simp only [Living.cost,Living.pay]
+      cases s.house.living.residence <;> simp
+      split <;> decide
+    apply ih t
+    · rw [paid]
+      exact Nat.lt_of_lt_of_le gap costs
+    have cap : t.body.reserve ≤ p.capacity := by
+      simp only [t,Hlm.Text.Causal.advance,beq_iff_eq,dead,↓reduceIte,Hlm.Text.Causal.update,change]
+      split <;> omega
+    simp only [resourcesLeft,paid,Living.pay,List.length_cons] at time ⊢
+    by_cases zero : s.house.living.cash = 0
+    · have missing : s.house.living.shortfall > 0 := by
+        simp only [Living.shortfall]; omega
+      have loss : t.body.reserve ≤ _ := deficit_loss p s d missing
+      split at time <;> split <;> omega
+    · split at time <;> split <;> omega
+
+theorem unsupported_limit (ds : List Decision) :
+    let remaining := (Hlm.Text.Causal.project Causal.exampleLaws withoutHousehold ds).body.reserve
+    (ds.length = 7 → remaining = 2) ∧ (8 ≤ ds.length → remaining = 0) := by
+  have seven : (frontier Causal.exampleLaws withoutHousehold 7).all
+      (fun s => s.body.reserve == 2) = true := by decide +kernel
+  have eight : (frontier Causal.exampleLaws withoutHousehold 8).all
+      (fun s => s.body.reserve == 0) = true := by decide +kernel
+  constructor
+  · intro len
+    exact eq_of_beq (List.all_eq_true.mp seven _ ((Causal.frontier_exact ..).mpr ⟨ds,len,rfl⟩))
+  · intro len
+    let first := Hlm.Text.Causal.project Causal.exampleLaws withoutHousehold (ds.take 8)
+    have size : (ds.take 8).length = 8 := by simp [Nat.min_eq_left len]
+    have dead : first.body.reserve = 0 :=
+      eq_of_beq (List.all_eq_true.mp eight _ ((Causal.frontier_exact ..).mpr ⟨ds.take 8,size,rfl⟩))
+    have frozen : Hlm.Text.Causal.project Causal.exampleLaws first (ds.drop 8) = first :=
+      Causal.stopped _ _ dead [] Causal.watch _
+    change (Hlm.Text.Causal.project Causal.exampleLaws withoutHousehold ds).body.reserve = 0
+    rw [← List.take_append_drop 8 ds]
+    simp only [Hlm.Text.Causal.project,List.foldl_append]
+    exact (congrArg (fun t : Model => t.body.reserve) frozen).trans dead
+
+theorem funded_healthy (p : Laws) (l : Living) (ds : List Decision)
+    (alive : p.capacity > 0) (funded : l.independent = true) :
+    (Hlm.Text.Causal.project p {start p with house.living := l} ds).independent = true := by
+  induction ds generalizing l with
+  | nil => simp [Hlm.Text.Causal.project,Model.independent,start,alive,funded]
+  | cons d ds ih =>
+    have enough : l.cost ≤ l.income := by
+      simp only [Living.independent,Bool.and_eq_true,decide_eq_true_eq] at funded
+      exact funded.2
+    have next : l.pay.independent = true := by
+      cases l with
+      | mk r f c i => cases r <;> simp_all [Living.independent,Living.pay,Living.cost]
+    have step : Hlm.Text.Causal.advance p {start p with house.living := l} d =
+        {start p with house.living := l.pay} := by
+      have ok : l.shortfall = 0 := by unfold Living.shortfall; omega
+      simp [Hlm.Text.Causal.advance,start,emptyHouse,Nat.ne_of_gt alive,allocate,distribute,
+        deploy,need,countDuty,settle,usedPending,Hlm.Text.Causal.update,balance,ok,change]
+    change (Hlm.Text.Causal.project p (Hlm.Text.Causal.advance p _ d) ds).independent = true
+    rw [step]
+    exact ih l.pay next
 
 end Experienment.Independence

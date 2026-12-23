@@ -1,4 +1,5 @@
 import Hlm.Forecast
+import Hlm.Joint
 import experienment.Theory
 
 namespace Hlm.Text
@@ -152,7 +153,7 @@ def audit (chs : Array Story.Corpus.Chapter) (detail : Bool) : String := Id.run 
         let refs := (entries.filter (·.chapter == n)).map fun e => toString e.line
         s!"{n},{h},{k},{b},{String.intercalate " " refs}"
   else
-    output := output ++ [s!"病程观测 {Causal.samples.length} 处  course 查看观测期，forecast 推演后续，intervene 对照干预，sensitivity 比较假设"]
+    output := output ++ [s!"病程观测 {Causal.samples.length} 处  course 查看观测期，forecast 推演后续，intervene 对照干预，sensitivity 比较假设，responses 检验外部响应，after 推演行动，care 对照跨回照护，living 计算食宿"]
   return String.intercalate "\n" output
 
 def explainAction (s : State) (es : List Entry) (name : String) : Except String String := do
@@ -229,9 +230,56 @@ def longitudinal (es : List Entry) (cmd : String) (args : List String) : Except 
     return String.intercalate "\n" (s!"{name}的跨场景路径 {paths.length} 条，其余行动按条件触发" :: rows)
   | _,_ => throw "用法为 evolve 截点 [关系]、ledger 截点、contrast 截点 行号…、vary 截点 行动…"
 
+open Experienment.Causal in
+def coupled (chs : Array Story.Corpus.Chapter) (c : Cut) (cmd : String) (args : List String) :
+    Except String String := do
+  if c.chapter > 97 then throw "请选取第九十七回或更早的预测截点"
+  let es := entries.filter (visible c)
+  verify chs es
+  let rows := Causal.samples.filter (Causal.before c)
+  Causal.validate chs rows
+  if rows.isEmpty then throw "截点前尚无病程依据"
+  let k :: opts := args | throw "请输入行动后继续推演的期数"
+  let some n := k.toNat? | throw "期数须为非负整数"
+  if n > 120 then throw "一次查询支持 0 至 120 期"
+  let mut lines := #[Causal.heading rows, "行动当期结算一次，随后另推演 " ++ k ++ " 期"]
+  if cmd == "after" then
+    let name :: params := opts | throw "请输入行动名称"
+    let p ← Causal.parseLaws params
+    let w := Causal.Joint.atCut p watch c
+    if w.model.body.reserve == 0 then throw "所选参数在观测期内已经耗尽体力"
+    let mut state := w.facts
+    let mut actions := []
+    lines := lines.push (Causal.parameters p)
+    for token in name.splitOn "，" do
+      let some a := (available state).find? (·.name == token) | throw s!"缺少行动依据或已发生  {token}"
+      actions := a :: actions
+      lines := lines.push s!"{a.name}  {grounding es a}"
+      state := advance state a
+    let ends := Causal.simultaneous p w actions.reverse
+    if ends.isEmpty then throw "当前病情、在场人员或资源与行动冲突"
+    for t in ends do
+      lines := lines.push (← Causal.forecast p t n)
+  else
+    let p ← Causal.parseLaws opts
+    let initial := Causal.estimate p watch c
+    if initial.body.reserve == 0 then throw "所选参数在观测期内已经耗尽体力"
+    let paths := Causal.careVariants c
+    lines := lines.push s!"照护路径 {paths.length} 条  {Causal.parameters p}"
+    for (path,i) in paths.zipIdx do
+      let (s,d) := Causal.carePath path.state initial
+      let omitted := String.intercalate "、" (path.skipped.reverse.map fun (l,f) => s!"L{l} {factText f}")
+      let refusal := if omitted.isEmpty then "无" else omitted
+      let t := Causal.advance p s d
+      let result := if t.body.reserve == 0 then Causal.Result.«均死亡» else Causal.classify p t n
+      lines := lines.push s!"路径 {i+1}  放弃 {refusal}  {Causal.allocationText p s d}  体力 {s.body.reserve}→{t.body.reserve}  后续 {label result}"
+  return String.intercalate "\n" lines.toList
+
 def inquiry (chs : Array Story.Corpus.Chapter) (args : List String) : Except String String := do
   if let cmd :: pos :: opts := args then
-    if ["course","forecast","intervene","sensitivity"].contains cmd then
+    if ["after","care"].contains cmd then
+      return ← coupled chs (← parseCut chs pos) cmd opts
+    if ["course","forecast","intervene","sensitivity","responses","living"].contains cmd then
       return ← Causal.query chs (← parseCut chs pos) cmd opts
   verify chs entries
   if args == ["audit"] || args == ["audit","all"] then return audit chs (args.length == 2)
@@ -240,7 +288,7 @@ def inquiry (chs : Array Story.Corpus.Chapter) (args : List String) : Except Str
     let rows := Experienment.catalogue.map fun (title,j) => s!"{label j.level}  {title}"
     return String.intercalate "\n" (s!"公理  {Experienment.premises.length} 条有出处的文本前提" :: rows)
   let command :: pos :: inputs := args |
-    if args.isEmpty then return audit chs false else throw "请输入 audit、life、state、ask、person、axioms、theory、rules、course、forecast、intervene、sensitivity、evolve、ledger、contrast、vary、refs、why、actions、walk、terminal 或 future"
+    if args.isEmpty then return audit chs false else throw "请输入 audit、life、state、ask、person、axioms、theory、rules、course、forecast、intervene、sensitivity、responses、after、care、living、evolve、ledger、contrast、vary、refs、why、actions、walk、terminal 或 future"
   let c ← parseCut chs pos
   let es := entries.filter (visible c)
   if ["evolve","ledger","contrast","vary"].contains command then return ← longitudinal es command inputs
@@ -275,7 +323,7 @@ def inquiry (chs : Array Story.Corpus.Chapter) (args : List String) : Except Str
   | "state",[] =>
     let rows := (es.filter (·.chapter == c.chapter)).map Entry.show
     let observed := Causal.samples.filter (Causal.before c)
-    let summary := if observed.isEmpty then [] else
+    let summary := if observed.isEmpty || c.chapter > 97 then [] else
       [Causal.heading observed,"示例假设  " ++ Causal.parameters Experienment.Causal.exampleLaws,
        Causal.status (Causal.estimate Experienment.Causal.exampleLaws Experienment.Causal.watch c)]
     return String.intercalate "\n" <| summary ++ ["原文各项最近记录"] ++ w.history.map Observation.show ++ ["本回材料"] ++ rows
@@ -312,6 +360,6 @@ def inquiry (chs : Array Story.Corpus.Chapter) (args : List String) : Except Str
     if ps.isEmpty then return "当前规则未推出指定长度的路径，其他可能性待考"
     return String.intercalate "\n" <| ps.map fun (as,_) =>
       if as.isEmpty then "初态" else String.intercalate " → " (as.map Action.name)
-  | _, _ => throw "命令为 audit、life、state、ask、person、axioms、theory、rules、course、forecast、intervene、sensitivity、evolve、ledger、contrast、vary、refs、why、actions、walk、terminal、future、source 或 simulate"
+  | _, _ => throw "命令为 audit、life、state、ask、person、axioms、theory、rules、course、forecast、intervene、sensitivity、responses、after、care、living、evolve、ledger、contrast、vary、refs、why、actions、walk、terminal、future、source 或 simulate"
 
 end Hlm.Text

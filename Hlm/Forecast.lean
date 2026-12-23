@@ -1,11 +1,12 @@
 import experienment.Causal
+import Hlm.StrategyCare
 
 namespace Hlm.Text.Causal
 
 open Experienment.Causal
 
 def nameOf {α : Type} [Repr α] (v : α) : String :=
-  let pieces := (reprStr v).replace "«" "" |>.replace "»" "" |>.splitOn " "
+  let pieces := (reprStr v).replace "«" "" |>.replace "»" "" |>.replace ")" "" |>.splitOn " "
   String.intercalate " " (pieces.map fun x => (x.splitOn ".").getLastD "")
 
 def yn (b : Bool) : String := if b then "是" else "否"
@@ -41,19 +42,20 @@ def parseLaws (args : List String) : Except String Laws := do
 def status (s : Model) : String :=
   let b := s.body
   let life := if b.reserve == 0 then "死亡" else "存活"
-  s!"{life}  体力 {b.reserve}  病势 {b.acute}  见血史 {yn b.priorBlood}  惊悸 {yn b.agitated}  忧虑 {yn b.troubled}  限食 {yn b.restricting}  绝粒 {yn b.fasting}  拒药 {yn b.refusing}"
+  s!"{life}  体力 {b.reserve}  病势 {b.acute}  见血史 {yn b.priorBlood}  惊悸 {yn b.agitated}  忧虑 {yn b.troubled}  求死意向 {yn b.despair}  限食 {yn b.restricting}  绝粒 {yn b.fasting}  拒药 {yn b.refusing}"
 
 def resources (h : Household) : String :=
   let team := String.intercalate "、" (h.staff.map nameOf)
-  s!"随侍 {team}  征调 {yn h.drafted}  转报受阻 {yn h.blocked}  库存 {h.stock}  私助 {nameOf h.grant}  拒预支 {yn h.advanceDenied}  日供转述 {yn h.dailyReport}  公费转述 {yn h.publicReport}  已批 {h.issued}  下期待用 {yn h.pending}"
+  let l := h.living
+  s!"居所 {nameOf l.residence}  计入余额 {l.cash}  每期收入 {l.income}  自付食宿 {l.cost}  本期缺口 {l.shortfall}  独立供养 {yn l.independent}\n在场 {team}  求援经历 {yn h.experienced}  征调 {yn h.drafted}  已拒调 {yn h.refusedDraft}  仍请医 {yn h.attending}  已开方 {yn h.prescription}  药在手 {yn h.medicine}  上房无人 {yn h.absent}  转报受阻 {yn h.blocked}  库存 {h.stock}  私助 {nameOf h.grant}  拒预支 {yn h.advanceDenied}  日供转述 {yn h.dailyReport}  公费转述 {yn h.publicReport}  已批 {h.issued}  下期待用 {yn h.pending}"
 
 def allocationText (p : Laws) (s : Model) (d : Decision) : String :=
   let a := allocate p s d
   let jobs := String.intercalate "、" (a.duties.map fun (w,r) => nameOf w ++ nameOf r)
-  let v := balance p s.body a
+  let v := balance p s.body a s.house.living
   let reply := if countDuty a.duties .«求援» == 0 then ""
     else if a.accepted then "下期获药" else "未获追加"
-  s!"{jobs} {reply}  补给 {nameOf a.supply}  用药 {yn a.medication}  负担 {v.strain}  支持 {v.support}  病势减量 {min v.healing s.body.acute}  休养 {v.rest}"
+  s!"{jobs} {reply}  食宿缺口 {s.house.living.shortfall}  补给 {nameOf a.supply}  用药 {yn a.medication}  负担 {v.strain}  支持 {v.support}  病势减量 {min v.healing s.body.acute}  休养 {v.rest}"
 
 def course (p : Laws) (rows : List Sample) : String := Id.run do
   let mut s := start p
@@ -66,7 +68,10 @@ def course (p : Laws) (rows : List Sample) : String := Id.run do
     for x in r.input do
       if period x then detail := "  " ++ allocationText p (observe s x) watch
       s := ingest p watch s x
-    let evidence := String.intercalate "、" (r.input.map nameOf)
+    let evidence := String.intercalate "、" (r.input.map fun signal =>
+      match signal with
+      | .«离开» who => s!"当期不再计入{nameOf who}"
+      | _ => nameOf signal)
     lines := lines.push s!"第{r.chapter}回 L{r.line}  {r.anchor}  {evidence}{detail}\n  {status s}"
   return String.intercalate "\n" (lines.toList ++ [resources s.house])
 
@@ -74,7 +79,7 @@ def witness (p : Laws) (s t : Model) (n : Nat) : Except String String := do
   let some ds := pathTo p s t n | throw "缺少可达路径"
   unless ds.length == n && project p s ds == t do throw "路径复核失败"
   let mut u := s
-  let mut rows := #[s!"期末{status t}"]
+  let mut rows := #[s!"期末{status t}  自给 {yn t.independent}  余额 {t.house.living.cash}"]
   for (d,i) in ds.zipIdx do
     if u.body.reserve == 0 then break
     let next := advance p u d
@@ -83,7 +88,6 @@ def witness (p : Laws) (s t : Model) (n : Nat) : Except String String := do
   return String.intercalate "\n" rows.toList
 
 def forecast (p : Laws) (s : Model) (n : Nat) : Except String String := do
-  if s.body.reserve == 0 then return "所选参数在观测期内已经耗尽体力，请用 course 核对冲突位置"
   let ends := frontier p s n
   let alive := ends.filter (·.body.reserve > 0)
   let dead := ends.filter (·.body.reserve == 0)
@@ -182,6 +186,16 @@ def sensitivity (c : Cut) (n : Nat) : String := Id.run do
     lines := lines.push s!"渠道={nameOf relay}  {distribution (cases.filter (fun v => v.1.relay == relay))}"
   return String.intercalate "\n" lines.toList
 
+def uncertainty (s : Model) (n : Nat) : String := Id.run do
+  let mut lines := #[status s, resources s.house,
+    "逐期分别考虑未转达、转达未获批、转达且获批。仍请医时另考虑常规药物是否送到，每期至多一份"]
+  for (name,d) in [("留守",watch),("求援",request)] do
+    let ends := responseFrontier exampleLaws s d n
+    let alive := ends.countP (·.body.reserve > 0)
+    lines := lines.push s!"持续{name} {n} 期  存活 {alive} 种  死亡 {ends.length-alive} 种"
+  lines := lines.push s!"根据每期状态选择照护行动  存在存活路径 {yn (possible exampleLaws s n)}  对所有响应均可存活的策略 {yn (guaranteed exampleLaws s n)}"
+  return String.intercalate "\n" lines.toList
+
 def heading (rows : List Sample) : String :=
   let last := rows.getLast?.map (·.line) |>.getD 0
   s!"病程推演  取材至 L{last}  {rows.length} 处观测  按病程事件计期，截点前不追加假设性求援"
@@ -191,6 +205,8 @@ def query (chs : Array Story.Corpus.Chapter) (c : Cut) (cmd : String) (args : Li
   let rows := samples.filter (before c)
   validate chs rows
   if rows.isEmpty then throw "截点前尚无病程依据"
+  if c.chapter > 97 && cmd != "course" then
+    throw "病程预测截点止于第九十七回。第九十八回含报丧和倒叙，须选取此前的截点"
   let title := heading rows
   if cmd == "course" then
     let p ← parseLaws args
@@ -198,14 +214,31 @@ def query (chs : Array Story.Corpus.Chapter) (c : Cut) (cmd : String) (args : Li
   let token :: opts := args | throw "请输入推演期数"
   let some n := token.toNat? | throw "期数须为非负整数"
   if n > 120 then throw "一次查询支持 0 至 120 期"
+  if cmd == "responses" then
+    unless opts.isEmpty do throw "responses 使用示例参数"
+    return s!"{title}\n{uncertainty (estimate exampleLaws watch c) n}"
   if cmd == "sensitivity" then
     unless opts.isEmpty do throw "sensitivity 使用完整参数网格"
     return s!"{title}\n{sensitivity c n}"
+  if cmd == "living" then
+    let [place,money,wage] := opts | throw "用法为 living 截点 期数 租住或自有住所 余额 收入"
+    let some cash := money.toNat? | throw "余额须为非负整数"
+    let some income := wage.toNat? | throw "收入须为非负整数"
+    let residence ← match place with
+      | "租住" => pure Residence.«租住»
+      | "自有住所" => pure Residence.«自有住所»
+      | _ => throw "居所须为租住或自有住所"
+    let initial := estimate exampleLaws watch c
+    let s := {initial with house := {emptyHouse with living := ⟨residence,false,cash,income⟩}}
+    let result ← forecast exampleLaws s n
+    return s!"{title}\n假设已独立居住，撤去原有家庭资源。食宿以模型单位计，金额和收入由查询指定\n{result}"
   let p ← parseLaws opts
   if cmd == "intervene" then
     let result ← comparison exampleLaws p (estimate exampleLaws watch c) n
     return s!"{title}\n{result}"
-  let report ← forecast p (estimate p watch c) n
+  let initial := estimate p watch c
+  if initial.body.reserve == 0 then throw "所选参数在观测期内已经耗尽体力，请用 course 核对冲突位置"
+  let report ← forecast p initial n
   return s!"{title}\n假设  {parameters p}\n{report}"
 
 end Hlm.Text.Causal

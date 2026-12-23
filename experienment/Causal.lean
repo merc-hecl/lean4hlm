@@ -72,11 +72,8 @@ theorem budget_bound (p : Laws) (s : Model) (ds : List Decision)
     cases (allocate p s d).accepted <;> simp <;> omega
 
 theorem blocked_request (p : Laws) (s : Model) (d : Decision) (hb : s.house.blocked = true)
-    (ha : p.relay = .«受阻») : (advance p s d).house.pending = false ∨ s.body.reserve = 0 := by
-  by_cases h : s.body.reserve = 0
-  · exact .inr h
-  · left
-    simp [advance,h,settle,allocate,distribute,hb,ha]
+    (ha : p.relay = .«受阻») : (allocate p s d).accepted = false := by
+  by_cases dead : s.body.reserve = 0 <;> simp [allocate,distribute,hb,ha,dead]
 
 theorem decision_complete (d : Decision) : d ∈ decisions := by
   obtain ⟨a,b⟩ := d
@@ -120,7 +117,7 @@ theorem opposite_outcomes :
 theorem earlier_relief :
     let a := atLine 89 22190
     let b := atLine 90 22244
-    a.body.fasting = true ∧ b.body.fasting = false ∧
+    a.body.fasting = true ∧ (advance exampleLaws b watch).body.fasting = false ∧
     (advance exampleLaws b watch).body.reserve > b.body.reserve := by
   decide +kernel
 
@@ -157,7 +154,8 @@ theorem relapse_before_bleeding :
     s.body.acute = 0 ∧ (advance p s watch).body.acute > 0 ∧
     (advance exampleLaws s watch).body.acute = 0 ∧
     (project p s (List.replicate 9 watch)).body.reserve = 0 ∧
-    (project p s (List.replicate 9 request)).body.reserve > 0 := by
+    (project p s (List.replicate 9 request)).body.reserve = 0 ∧
+    (project p (atLine 96 23557) (List.replicate 9 request)).body.reserve > 0 := by
   decide +kernel
 
 theorem delayed_aid :
